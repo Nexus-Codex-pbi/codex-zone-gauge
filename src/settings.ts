@@ -11,6 +11,7 @@ import FormattingSettingsModel = formattingSettings.Model;
 import { BackgroundSettings } from "./shared/backgroundSettings";
 import { CodexThemeSettings } from "./shared/codexThemeSettings";
 import { TitleSettings } from "./shared/titleSettings";
+import { LicenceSettings } from "./shared/licenceSettings";
 import { BorderSettings } from "./shared/borderSettings";
 import { CardSignatureSettings } from "./shared/cardSignatureSettings";
 import { alignSelfFor, textAlignFor, makeFontControl } from "./shared/textFormatting";
@@ -579,5 +580,6 @@ export class VisualFormattingSettingsModel extends FormattingSettingsModel {
     // gaugeSettingsCard retired from the pane with the remix (type/thickness/
     // animation/legacy border were remix-only knobs; shared Border card owns
     // borders). Instance kept so persisted values still deserialize.
-    cards = [this.gaugeStyleCard, this.titleSettingsCard, this.zonesCard, this.targetSettingsCard, this.comparisonSettingsCard, this.valueDisplayCard, this.valueArcCard, this.background, this.codexTheme, this.cardSignature, this.visualBorder];
+    licence = new LicenceSettings();
+    cards = [this.gaugeStyleCard, this.titleSettingsCard, this.zonesCard, this.targetSettingsCard, this.comparisonSettingsCard, this.valueDisplayCard, this.valueArcCard, this.background, this.codexTheme, this.cardSignature, this.visualBorder, this.licence];
 }
