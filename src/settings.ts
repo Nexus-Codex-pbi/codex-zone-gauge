@@ -547,8 +547,31 @@ export class ValueArcSettings extends FormattingSettingsCard {
     slices: FormattingSettingsSlice[] = [this.arcStyle, this.ringColor, this.opacity];
 }
 
+// Neil 2026-11-03: control the space between the title and the gauge. The
+// defaults reproduce the earlier layout exactly (10px below the title, gauge
+// centred in the space left), so saved reports render unchanged.
+class ZoneGaugeTitleSettings extends TitleSettings {
+    titleSpacing = new formattingSettings.NumUpDown({
+        name: "titleSpacing", displayName: "Space Below Title", value: 10,
+        options: { minValue: { type: powerbi.visuals.ValidatorType.Min, value: 0 }, maxValue: { type: powerbi.visuals.ValidatorType.Max, value: 200 } }
+    });
+    gaugePosition = new formattingSettings.ItemDropdown({
+        name: "gaugePosition", displayName: "Gauge Position",
+        description: "Centred in the space below the title, or directly under it",
+        items: [
+            { displayName: "Centred", value: "centre" },
+            { displayName: "Under title", value: "top" }
+        ],
+        value: { displayName: "Centred", value: "centre" }
+    });
+    constructor() {
+        super();
+        this.slices = [...this.slices, this.titleSpacing, this.gaugePosition];
+    }
+}
+
 export class VisualFormattingSettingsModel extends FormattingSettingsModel {
-    titleSettingsCard = new TitleSettings();
+    titleSettingsCard = new ZoneGaugeTitleSettings();
     gaugeSettingsCard = new GaugeSettingsCard();
     zonesCard = new ZonesCard();
     targetSettingsCard = new TargetSettingsCard();

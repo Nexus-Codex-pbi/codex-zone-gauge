@@ -131,6 +131,19 @@
               }
             }
           }
+        },
+        "titleSpacing": {
+          "displayName": "Space Below Title",
+          "type": { "numeric": true }
+        },
+        "gaugePosition": {
+          "displayName": "Gauge Position",
+          "type": {
+            "enumeration": [
+              { "displayName": "Centred", "value": "centre" },
+              { "displayName": "Under title", "value": "top" }
+            ]
+          }
         }
       }
     },

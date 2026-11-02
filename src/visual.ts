@@ -557,7 +557,9 @@ export class Visual implements IVisual {
             // ── Visual Title (iframe-internal, Policy 1180.2.5) ─────────
             const showTitle = !!titleCfg.showTitle.value && !!titleCfg.titleText.value;
             const titleFontSize = titleCfg.titleFontSize.value || 14;
-            const titleHeight = showTitle ? titleFontSize + 14 : 0;
+            const titleSpacing = Math.max(0, Math.min(200, titleCfg.titleSpacing.value ?? 10));
+            const titleHeight = showTitle ? titleFontSize + 4 + titleSpacing : 0;
+            const gaugeUnderTitle = showTitle && String((titleCfg.gaugePosition.value as { value?: string })?.value || "centre") === "top";
             if (showTitle) {
                 const tAlign = String((titleCfg as any).titleAlign?.value || "left");
                 const ta = textAlignFor(tAlign);
@@ -793,7 +795,7 @@ export class Visual implements IVisual {
                 const ctx: GaugeRenderCtx = {
                     group: this.altGroup.node() as SVGGElement,
                     defs: this.defs.node() as SVGDefsElement,
-                    width, height: height - (hcC ? 20 : 0), titleHeight,
+                    width, height: height - (hcC ? 20 : 0), titleHeight, gaugeUnderTitle,
                     theme, surface: this.surface, hc: hcC, hcFg: this.hcForeground, hcBg: this.hcBackground,
                     min: minVal, max: maxVal, value: currentVal, rawValue: rawVal,
                     target: parsed.target,

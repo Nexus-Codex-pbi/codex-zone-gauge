@@ -50,6 +50,7 @@ export interface GaugeRenderCtx {
     width: number;
     height: number;
     titleHeight: number;         // vertical offset consumed by the in-SVG title
+    gaugeUnderTitle?: boolean;   // top-align under the title instead of centring
     theme: Theme;
     surface: string;
     hc: boolean;
@@ -299,7 +300,9 @@ export function fitTransform(ctx: GaugeRenderCtx, designW: number, designH: numb
     const ih = Math.max(0, availH - 2 * m);
     const s = Math.min(iw / designW, ih / designH);
     const tx = (ctx.width - designW * s) / 2;
-    const ty = ctx.titleHeight + (availH - designH * s) / 2;
+    // Under title: the fit margin above is dropped so Space Below Title is the
+    // whole gap; the slack moves below the gauge.
+    const ty = ctx.gaugeUnderTitle ? ctx.titleHeight : ctx.titleHeight + (availH - designH * s) / 2;
     return `translate(${tx.toFixed(2)},${ty.toFixed(2)}) scale(${s.toFixed(4)})`;
 }
 
