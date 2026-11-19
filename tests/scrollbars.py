@@ -74,6 +74,62 @@ CHECK_JS = r"""() => {
   return { problems, info: { texts, scrollbarW: window.innerWidth - document.documentElement.clientWidth } };
 }"""
 
+TITLE_JS = r"""(spec) => {
+  const full = spec.title, setSize = spec.size, spacing = spec.spacing;
+  // Fix round 2 (title against the card's height). The title's glyph box (getBoundingClientRect of an SVG
+  // <text> spans the font's ascent + descent, so descenders count) must lie inside the root's border box.
+  const problems = [];
+  const root = document.getElementById('host');
+  const svg = root.querySelector('svg.zone-gauge-svg') || root.querySelector('svg');
+  const t = root.querySelector('.zone-gauge-title');
+  const rb = root.getBoundingClientRect();
+  const tol = 0.5;
+  const inst = ZG.instances.host;
+  const tips = (inst && inst.visual && inst.visual.currentTooltipItems) || [];
+  const drawn = !!t && getComputedStyle(t).display !== 'none' && t.getClientRects().length > 0 && (t.textContent || '').trim() !== '';
+  const info = { drawn, size: drawn ? parseFloat(getComputedStyle(t).fontSize) : null, shown: drawn ? t.textContent : null };
+  if (drawn) {
+    const b = t.getBoundingClientRect();
+    const out = [];
+    if (b.left < rb.left - tol) out.push(`left ${(rb.left - b.left).toFixed(1)}`);
+    if (b.right > rb.right + tol) out.push(`right ${(b.right - rb.right).toFixed(1)}`);
+    if (b.top < rb.top - tol) out.push(`top ${(rb.top - b.top).toFixed(1)}`);
+    if (b.bottom > rb.bottom + tol) out.push(`bottom ${(b.bottom - rb.bottom).toFixed(1)}`);
+    if (out.length) problems.push(`T1 title glyph box leaves the card by ${out.join(', ')} px`);
+    info.bottom = +(b.bottom - rb.top).toFixed(2);
+    if (t.getAttribute('aria-label') !== full) problems.push(`T2 drawn title aria-label "${(t.getAttribute('aria-label') || '').slice(0, 24)}" is not the full title`);
+    if (t.getAttribute('data-full-text') !== full) problems.push('T2 drawn title data-full-text is not the full title');
+    // (a width-shortened title keeps exactly what main gives it: the full text as the element's aria-label and
+    // data-full-text. Adding a tooltip item there would change renders whose title fitted on main.)
+    // T6: shortened only as far as the width needs: one more character before the ellipsis would not fit
+    const shown = t.textContent;
+    if (shown !== full && /(\.\.\.|…)$/.test(shown)) {
+      const keep = shown.replace(/(\.\.\.|…)$/, '').length;
+      const probe = t.cloneNode(false);
+      probe.textContent = full.slice(0, keep + 1) + '...';
+      t.parentNode.appendChild(probe);
+      const len = probe.getComputedTextLength();
+      probe.remove();
+      if (keep < full.length && len <= Math.max(1, rb.width - 16) + 0.01)
+        problems.push(`T6 title shortened to ${keep} characters although ${keep + 1} fit (${len.toFixed(1)} <= ${rb.width - 16})`);
+    }
+    if (info.size < setSize - 0.01 && info.size < 8 - 0.01) problems.push(`T4 resized title drawn at ${info.size} px, below the 8 px floor`);
+  } else {
+    // a dropped title keeps the full text in the tooltip and the visual's accessible name
+    if (!tips.some(i => i.value === full)) problems.push('T3 dropped title missing from the tooltip items');
+    if (!(svg.getAttribute('aria-label') || '').includes(full)) problems.push('T3 dropped title missing from the visual aria-label');
+  }
+  // T4: a title resized or left out for height leaves the gauge real room inside the card
+  const resized = !drawn || info.size < setSize - 0.01;
+  const g = root.querySelector('.alt-instrument-group');
+  const gb = g ? g.getBoundingClientRect() : null;
+  info.gauge = gb ? +gb.height.toFixed(2) : null;
+  if (resized && (!gb || gb.height < GAUGE_MIN_PX)) problems.push(`T4 title resized/dropped but the gauge is only ${gb ? gb.height.toFixed(1) : 'absent'} px tall`);
+  // T5: absent only when no size >= 8 px can be drawn leaving the gauge its 32 px under the set Space Below Title
+  if (!drawn && rb.height - spacing - 4 - 32 >= 8) problems.push(`T5 title left out although an 8 px title leaves the gauge 32 px (tile ${rb.height} px, spacing ${spacing})`);
+  return { problems, info };
+}""".replace('GAUGE_MIN_PX', '8')  # measured: a default 14 px title on the 60 px tile leaves the segmented meter 9.07 px
+
 PLANTS = {
     # name: (case name, page mode, JS run after render, the problem prefix that must catch it)
     'forced-20px-overflow': ('pressureDial__335x211__title-off__light__realistic', 'standards',
@@ -91,13 +147,32 @@ PLANTS = {
     'shortened-no-ellipsis': ('pressureDial__211x154__title-on__light__long-name', 'standards',
                               "() => { const t = document.querySelector('.zone-gauge-title'); t.textContent = t.textContent.replace(/(\\.\\.\\.|\\u2026)$/, '');"
                               " if (t.textContent === t.getAttribute('data-full-text')) t.textContent = t.textContent.slice(0, 6); }", 'S3 '),
+    # fix round 2: a title whose glyph box starts 20 px below the tile must be caught by the title rule
+    'title-forced-20px-below': ('title14__pressureDial__300x200__long', 'standards',
+                                "() => { const t = document.querySelector('.zone-gauge-title');"
+                                " const h = document.getElementById('host').getBoundingClientRect().height;"
+                                " const top = t.getBoundingClientRect().top - document.getElementById('host').getBoundingClientRect().top;"
+                                " t.setAttribute('y', parseFloat(t.getAttribute('y')) + (h - top) + 20); }", 'T1 '),
 }
+
+
+def all_cases():
+    return {c['name']: c for c in harness.cases() + harness.title_cases()}
+
+
+def check(page, case):
+    r = page.evaluate(CHECK_JS)
+    if 'title' in case:
+        t = page.evaluate(TITLE_JS, {'title': case['title'], 'size': case['title_size'], 'spacing': case['title_spacing']})
+        r['problems'] += t['problems']
+        r['info']['title'] = t['info']
+    return r
 
 
 def run_batch(batch):
     items, kind = batch
     bundle = harness.bundle_for(kind)
-    by_name = {c['name']: c for c in harness.cases()}
+    by_name = all_cases()
     results = []
     with sync_playwright() as runner:
         browser = harness.launch(runner, real_scrollbars=True)
@@ -105,7 +180,7 @@ def run_batch(batch):
             case = by_name[name]
             try:
                 context, page, errors, receipts = harness.open_case(browser, bundle, mode, case, fonts40)
-                r = page.evaluate(CHECK_JS)
+                r = check(page, case)
                 if receipts['failed']:
                     r['problems'].append(f'S4 renderingFailed {receipts["failed"][:1]}')
                 if errors:
@@ -120,15 +195,15 @@ def run_batch(batch):
 
 def run_plants(kind):
     bundle = harness.bundle_for(kind)
-    by_name = {c['name']: c for c in harness.cases()}
+    by_name = all_cases()
     caught, lines = 0, []
     with sync_playwright() as runner:
         browser = harness.launch(runner, real_scrollbars=True)
         for pname, (cname, mode, js, code) in PLANTS.items():
             context, page, errors, _ = harness.open_case(browser, bundle, mode, by_name[cname])
-            before = page.evaluate(CHECK_JS)['problems']
+            before = check(page, by_name[cname])['problems']
             page.evaluate(js)
-            after = page.evaluate(CHECK_JS)['problems']
+            after = check(page, by_name[cname])['problems']
             new = [p for p in after if p not in before]
             hit = any(p.startswith(code) for p in new)
             caught += hit
@@ -145,7 +220,12 @@ def main():
     ap.add_argument('--jobs', type=int, default=2)
     ap.add_argument('--cases', default='', help='comma-separated substrings of "<mode>/<font>/<case>"; keep only matches')
     ap.add_argument('--out', default='')
+    ap.add_argument('--titles', action='store_true',
+                    help='fix round 2 title matrix (5 title sizes x 6 tiles x 6 styles x short/long x both pages) instead of the main matrix')
+    ap.add_argument('--build', action='store_true', help='rebuild the head bundle into $ZG_OUT first (node tests/build.cjs)')
     args = ap.parse_args()
+    if args.build:
+        harness.build_head()
     args.jobs = max(1, min(2, args.jobs))  # at most 2 headless Chromium at a time
     t0 = time.perf_counter()
     if args.plant:
@@ -154,7 +234,10 @@ def main():
         print(f'SCROLLBAR PLANTS ({args.bundle}): {caught}/{total} caught')
         sys.exit(0 if caught == total else 1)
     harness.bundle_for(args.bundle)  # build main once, before the workers race for it
-    items = [(mode, c['name'], f40) for mode in harness.PAGES for f40 in (False, True) for c in harness.cases()]
+    if args.titles:  # title sizes are set per case; the font40 overlay would overwrite them
+        items = [(mode, c['name'], False) for mode in harness.PAGES for c in harness.title_cases()]
+    else:
+        items = [(mode, c['name'], f40) for mode in harness.PAGES for f40 in (False, True) for c in harness.cases()]
     if args.cases:
         keys = [k for k in args.cases.split(',') if k]
         items = [i for i in items if any(k in f'{i[0]}/{"font40" if i[2] else "default"}/{i[1]}' for k in keys)]
@@ -165,7 +248,7 @@ def main():
         results = [r for part in pool.map(run_batch, batches) for r in part]
     results.sort(key=lambda r: r['case'])
     bad = [r for r in results if r['problems']]
-    out = Path(args.out) if args.out else harness.OUT_ROOT / f'scrollbars-{args.bundle}.json'
+    out = Path(args.out) if args.out else harness.OUT_ROOT / f'scrollbars{"-titles" if args.titles else ""}-{args.bundle}.json'
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(results, indent=1))
     kinds, by_page = {}, {}
@@ -180,7 +263,11 @@ def main():
         pg = '/'.join(r['case'].split('/')[:2])
         totals[pg] = totals.get(pg, 0) + 1
     harness_errors = sum(1 for r in bad if any(p.startswith('HARNESS') for p in r['problems']))
-    print(f'SCROLLBARS ({args.bundle}): {len(results)} renders, {len(bad)} failing, {harness_errors} harness errors; '
+    if args.titles:
+        tinfo = [r['info'].get('title', {}) for r in results]
+        print(f'TITLES ({args.bundle}): {sum(1 for t in tinfo if t.get("drawn"))} drawn, '
+              f'{sum(1 for t in tinfo if t and not t.get("drawn"))} dropped of {len(results)}')
+    print(f'SCROLLBARS{" TITLES" if args.titles else ""} ({args.bundle}): {len(results)} renders, {len(bad)} failing, {harness_errors} harness errors; '
           f'problems by rule {kinds}; failing by page/font {by_page} of {totals}; {time.perf_counter() - t0:.0f} s')
     for r in bad[:25]:
         print('FAIL', r['case'], r['problems'][:3])

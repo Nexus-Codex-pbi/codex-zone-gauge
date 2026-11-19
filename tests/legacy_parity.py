@@ -14,7 +14,12 @@ the newest production-GUID package in dist/ -- in two page setups, and compares 
   main vs dist  must be identical in both setups (proves main renders like the shipped package); any difference
                 is printed by name.
 
-  python3 tests/legacy_parity.py [--jobs 2]
+  python3 tests/legacy_parity.py [--jobs 2] [--build]
+  python3 tests/legacy_parity.py --titles [--jobs 2] [--build]
+      fix round 2 title matrix (tests/harness.title_cases(), 360 cases), quirks page, scrollbars hidden, head vs
+      main. A case may differ only when registered in a "matrix": "titles" group AND main's title glyph box was
+      measured outside the card in that very render (scrollbars.TITLE_JS rule T1); a registered case whose title
+      fitted on main fails as FITTED-ON-MAIN, a registered case that no longer differs as STALE.
 Prints "PARITY <setup> <a> vs <b>: N/M identical; R registered; U unregistered; S stale; X unexplained; F findings"
 and exits 1 on any unregistered or unexplained difference, a stale registration (a registered case that no longer
 differs), a render finding, or a main-vs-dist difference.
@@ -60,16 +65,97 @@ def render_batch(batch):
     return out
 
 
+def title_batch(items):
+    import scrollbars
+    by_name = {c['name']: c for c in harness.title_cases()}
+    bundles = {k: harness.bundle_for(k) for k in ('head', 'main')}
+    out = []
+    with sync_playwright() as runner:
+        browser = harness.launch(runner, real_scrollbars=False)
+        for (kind, name) in items:
+            case = by_name[name]
+            try:
+                context, page, errors, receipts = harness.open_case(browser, bundles[kind], 'quirks', case)
+                t = page.evaluate(scrollbars.TITLE_JS, {'title': case['title'], 'size': case['title_size'], 'spacing': case['title_spacing']})
+                dom = page.evaluate('zgSerialize()')
+                png = page.screenshot()
+                context.close()
+                rec = {'dom': harness.sha(dom.encode()), 'png': harness.sha(png),
+                       'outside': any(p.startswith('T1') for p in t['problems']), 'bottom': t['info'].get('bottom'),
+                       'finding': (f'pageerror {errors[:1]}' if errors else f'renderingFailed {receipts["failed"][:1]}' if receipts['failed'] else None)}
+            except Exception as error:
+                rec = {'dom': None, 'png': None, 'outside': None, 'finding': f'HARNESS {str(error).splitlines()[0][:200]}'}
+            out.append(((kind, name), rec))
+        browser.close()
+    return out
+
+
+def main_titles(jobs):
+    for kind in ('head', 'main'):
+        harness.bundle_for(kind)
+    reg = json.loads((HERE / 'registered_deltas.json').read_text())
+    registered = {}
+    for entry in reg['groups']:
+        if entry.get('matrix') == 'titles':
+            for name in entry['cases']:
+                registered[name] = entry['name']
+    cases = [c['name'] for c in harness.title_cases()]
+    unknown = [n for n in registered if n not in cases]
+    items = [(k, n) for k in ('head', 'main') for n in cases]
+    with ProcessPoolExecutor(max_workers=jobs) as pool:
+        res = dict(r for part in pool.map(title_batch, [items[i::jobs] for i in range(jobs)]) for r in part)
+    same, diff, findings = 0, [], []
+    for n in cases:
+        h, m = res[('head', n)], res[('main', n)]
+        for r, k in ((h, 'head'), (m, 'main')):
+            if r['finding']:
+                findings.append(f'{k} {n}: {r["finding"]}')
+        if h['dom'] == m['dom'] and h['png'] == m['png']:
+            same += 1
+        else:
+            diff.append(n)
+    unregistered = [n for n in diff if n not in registered]
+    stale = [n for n in registered if n in cases and n not in diff]
+    fitted = [n for n in registered if n in cases and res[('main', n)]['outside'] is not True]
+    outside_main = [n for n in cases if res[('main', n)]['outside']]
+    by_group = {}
+    for n in diff:
+        if n in registered:
+            by_group[registered[n]] = by_group.get(registered[n], 0) + 1
+    print(f'PARITY titles quirks head vs main: {same}/{len(cases)} identical; {len(diff) - len(unregistered)} registered; '
+          f'{len(unregistered)} unregistered; {len(stale)} stale; {len(fitted)} fitted-on-main; {len(unknown)} unknown; '
+          f'{len(findings)} findings; main title outside the card in {len(outside_main)}; registered by group {by_group}')
+    for n in unregistered[:40]:
+        print(f'  DIFFERS {n} (main title outside card: {res[("main", n)]["outside"]}, bottom {res[("main", n)]["bottom"]})')
+    for n in stale[:20]:
+        print(f'  STALE {n}')
+    for n in fitted[:20]:
+        print(f'  FITTED-ON-MAIN {n}: registered, but main drew its title inside the card')
+    for n in unknown[:5]:
+        print(f'  UNKNOWN {n}')
+    for f in findings[:5]:
+        print('  FINDING', f)
+    return 1 if (unregistered or stale or fitted or unknown or findings) else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--jobs', type=int, default=2)
+    ap.add_argument('--titles', action='store_true')
+    ap.add_argument('--build', action='store_true', help='rebuild the head bundle into $ZG_OUT first (node tests/build.cjs)')
     args = ap.parse_args()
     jobs = max(1, min(2, args.jobs))  # at most 2 headless Chromium at a time (one per worker)
+    if args.build:
+        harness.build_head()
+    if args.titles:
+        sys.exit(main_titles(jobs))
     for kind in ('head', 'main', 'dist'):
         harness.bundle_for(kind)
     reg = json.loads((HERE / 'registered_deltas.json').read_text())
     registered = {s: {} for s in SETUPS}
     for entry in reg['groups']:
+        if entry.get('matrix', 'cases') != 'cases':
+            continue
         for setup in entry['setups']:
             for name in entry['cases']:
                 registered[setup][name] = entry['reason']

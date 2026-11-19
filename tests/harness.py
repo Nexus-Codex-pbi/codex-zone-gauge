@@ -120,6 +120,44 @@ def cases():
     return out
 
 
+TITLE_SIZES = [14, 40, 72, 96, 144]
+TITLE_TILES = [(90, 60), (120, 80), (110, 420), (300, 200), (617, 335), (1280, 720)]
+# short = the reviewer's single descender letter; long = descenders and a width the small tiles must shorten
+TITLE_TEXTS = {'short': 'g', 'long': LONG_TITLE}
+
+
+def title_cases():
+    """Fix round 2 matrix: title font size x tile x gauge style x title text (light, realistic data).
+
+    Each case carries 'title' (the full text the accessible name and tooltip must keep)."""
+    out = []
+    for fs in TITLE_SIZES:
+        for w, h in TITLE_TILES:
+            for style in STYLES:
+                for key, text in TITLE_TEXTS.items():
+                    objects = deep_merge(style_objects(style), title_objects(True, text))
+                    objects = deep_merge(objects, {'titleSettings': {'titleFontSize': fs}})
+                    case = _case(f'title{fs}__{style}__{w}x{h}__{key}', (w, h), 'light', 'realistic', objects)
+                    case['title'] = text
+                    out.append(case)
+    # the drop path: with 40 px Space Below Title no size >= 8 leaves a 60/80 px tile's gauge its 32 px,
+    # so these titles must be left out (whole or absent) and keep their tooltip and accessible name
+    for fs in (72, 144):
+        for w, h in ((90, 60), (120, 80)):
+            for key, text in TITLE_TEXTS.items():
+                objects = deep_merge(deep_merge(style_objects('pressureDial'), title_objects(True, text)),
+                                     {'titleSettings': {'titleFontSize': fs, 'titleSpacing': 40}})
+                case = _case(f'title{fs}__pressureDial__{w}x{h}__{key}__spacing40', (w, h), 'light', 'realistic', objects)
+                case['title'] = text
+                out.append(case)
+    for case in out:
+        ts = case['objects']['titleSettings']
+        case['title_size'], case['title_spacing'] = ts['titleFontSize'], ts.get('titleSpacing', 10)
+    names = [c['name'] for c in out]
+    assert len(names) == len(set(names)), 'duplicate title case names'
+    return out
+
+
 def strings():
     return json.loads((REPO / 'stringResources' / 'en-US' / 'resources.resjson').read_text())
 
@@ -213,8 +251,20 @@ def build_ref(kind):
 
 def bundle_for(kind):
     if kind == 'head':
+        if 'ZG_OUT' not in os.environ:
+            raise SystemExit('ZG_OUT is not set: export ZG_OUT=<scratch dir> and run `node tests/build.cjs` '
+                             '(or pass --build) before the gate; see tests/README.md')
         b = OUT_ROOT / 'bundle' / 'visual.js'
         if not b.exists():
-            raise SystemExit(f'missing bundle {b}: run ZG_OUT={OUT_ROOT} node tests/build.cjs first')
+            raise SystemExit(f'missing bundle {b}: run ZG_OUT={OUT_ROOT} node tests/build.cjs first (or pass --build)')
         return b
     return build_ref(kind)
+
+
+def build_head():
+    """--build: (re)build the head bundle from the working tree into $ZG_OUT before a run."""
+    if 'ZG_OUT' not in os.environ:
+        raise SystemExit('ZG_OUT is not set: export ZG_OUT=<scratch dir> first; see tests/README.md')
+    r = subprocess.run(['node', str(HERE / 'build.cjs')], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f'node tests/build.cjs failed (rc {r.returncode}):\n{r.stdout[-2000:]}{r.stderr[-2000:]}')

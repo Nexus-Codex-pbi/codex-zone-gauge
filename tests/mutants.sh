@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mutants for the real-scrollbar fix round 1. Each mutant reverts ONE fix line in a throw-away git-archive copy
+# Mutants for the real-scrollbar fix round 1 (M1) and the title-height fix round 2 (MT*). Each mutant reverts ONE fix line in a throw-away git-archive copy
 # of HEAD (the working tree is never touched), rebuilds the harness bundle from that copy and runs the gate
 # that must catch it. A mutant SURVIVES when the gate passes; a HARNESS ERROR is a mutant whose edit anchor is
 # missing, whose edit changed nothing, whose bundle failed to build, or whose gate died without a verdict.
@@ -14,6 +14,18 @@ rm -rf "$WORK"; mkdir -p "$WORK"
 # name | file | python regex to find (must match exactly once) | replacement | gate args (scrollbars.py)
 MUTANTS=(
   "M1-svg-display-block|style/visual.less|\\n    display: block;\\n|\\n|--cases standards/default/pressureDial__335x211__title-off,standards/default/state-empty__211x154__light"
+  # fix round 2 (title fitted against the card height); "lit:" = literal anchor, src/visual.ts
+  "MT1-height-check|src/visual.ts|lit:return box.y + box.height <= height + 0.5;|return true;|--titles --cases standards/default/title72__pressureDial__90x60__short"
+  "MT2-gauge-min-room|src/visual.ts|lit:Math.floor(height - TITLE_GAUGE_MIN - 4 - titleSpacing)|Math.floor(height - 4 - titleSpacing)|--titles --cases standards/default/title72__pressureDial__90x60__short"
+  "MT3-min-size-floor|src/visual.ts|lit:size >= TITLE_MIN_SIZE;|size >= 1;|--titles --cases quirks/default/title72__pressureDial__120x80__short__spacing40"
+  "MT4-loop-full-text|src/visual.ts|lit:.style(\"font-size\", size + \"px\").text(titleCfg.titleText.value);|.style(\"font-size\", size + \"px\");|--titles --cases standards/default/title72__pressureDial__120x80__long"
+  "MT5-loop-width-fit|src/visual.ts|lit:                        fitLabel(this.titleEl, Math.max(1, width - 16));\\n                        if (titleFits())|                        if (titleFits())|--titles --cases standards/default/title72__pressureDial__120x80__long"
+  "MT6-drawn-size|src/visual.ts|lit:titleDrawnSize = size; ||--titles --cases standards/default/title72__pressureDial__90x60__short"
+  "MT7-found-not-dropped|src/visual.ts|lit:titleDropped = false; break;|break;|--titles --cases standards/default/title72__pressureDial__90x60__short"
+  "MT8-dropped-until-found|src/visual.ts|lit:                    titleDropped = true;\\n||--titles --cases quirks/default/title72__pressureDial__120x80__short__spacing40"
+  "MT9-hide-dropped|src/visual.ts|lit:if (titleDropped) this.titleEl.style(\"display\", \"none\");||--titles --cases quirks/default/title72__pressureDial__120x80__short__spacing40"
+  "MT10-no-room-for-dropped|src/visual.ts|lit:const titleHeight = titleShown ?|const titleHeight = showTitle ?|--titles --cases quirks/default/title72__pressureDial__120x80__short__spacing40"
+  "MT11-dropped-in-tooltip|src/visual.ts|lit:if (titleDropped) this.currentTooltipItems.unshift|if (false) this.currentTooltipItems.unshift|--titles --cases quirks/default/title72__pressureDial__120x80__short__spacing40"
 )
 
 killed=0; survived=0; errors=0
@@ -25,6 +37,8 @@ for m in "${MUTANTS[@]}"; do
   if ! python3 - "$dir/src/$file" "$find" "$repl" <<'EOF'
 import re, sys
 path, find, repl = sys.argv[1], sys.argv[2].encode().decode('unicode_escape'), sys.argv[3].encode().decode('unicode_escape')
+if find.startswith('lit:'):  # literal anchor (fix round 2): no regex escaping in the table
+    find = re.escape(find[4:])
 text = open(path).read()
 n = len(re.findall(find, text))
 if n != 1:

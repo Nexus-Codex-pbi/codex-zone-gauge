@@ -77,6 +77,11 @@ function niceStep(rough: number): number {
 
 /** Fallback precision when the model supplies none; explicit choices are detected in metadata. */
 const DECIMAL_PLACES_DEFAULT = 1;
+/** Title fitted against the card height (fix round 2): the smallest size a
+ *  title is redrawn at before it is left out, and the room it must leave the
+ *  gauge (the gauge's room under a default 14 px title on the 60 px minimum tile). */
+const TITLE_MIN_SIZE = 8;
+const TITLE_GAUGE_MIN = 32;
 
 /** A model format string with its fraction section forced to `digits` places,
  *  leaving everything that carries the UNIT — currency symbol, grouping, the
@@ -558,8 +563,14 @@ export class Visual implements IVisual {
             const showTitle = !!titleCfg.showTitle.value && !!titleCfg.titleText.value;
             const titleFontSize = titleCfg.titleFontSize.value || 14;
             const titleSpacing = Math.max(0, Math.min(200, titleCfg.titleSpacing.value ?? 10));
-            const titleHeight = showTitle ? titleFontSize + 4 + titleSpacing : 0;
-            const gaugeUnderTitle = showTitle && String((titleCfg.gaugePosition.value as { value?: string })?.value || "centre") === "top";
+            // The title is fitted against the card's HEIGHT as well as its width
+            // (fix round 2): a title whose glyph box (ascent + descent) leaves
+            // the card at its set size is redrawn at a smaller size that leaves
+            // the gauge TITLE_GAUGE_MIN px, and is not drawn at all when even
+            // TITLE_MIN_SIZE cannot fit. A title that fits at its set size takes
+            // no part in this and renders exactly as before.
+            let titleDrawnSize = titleFontSize;
+            let titleDropped = false;
             if (showTitle) {
                 const tAlign = String((titleCfg as any).titleAlign?.value || "left");
                 const ta = textAlignFor(tAlign);
@@ -585,9 +596,27 @@ export class Visual implements IVisual {
                     .text(titleCfg.titleText.value)
                     .style("display", null);
                 fitLabel(this.titleEl, Math.max(1, width - 16));
+                const titleNode = this.titleEl.node() as SVGTextElement;
+                const titleFits = (): boolean => {
+                    const box = titleNode.getBBox();
+                    return box.y + box.height <= height + 0.5;
+                };
+                if (!titleFits()) {
+                    titleDropped = true;
+                    const cap = Math.floor(height - TITLE_GAUGE_MIN - 4 - titleSpacing);
+                    for (let size = cap; size >= TITLE_MIN_SIZE; size--) {
+                        this.titleEl.attr("y", size + 4).style("font-size", size + "px").text(titleCfg.titleText.value);
+                        fitLabel(this.titleEl, Math.max(1, width - 16));
+                        if (titleFits()) { titleDrawnSize = size; titleDropped = false; break; }
+                    }
+                    if (titleDropped) this.titleEl.style("display", "none");
+                }
             } else {
                 this.titleEl.style("display", "none");
             }
+            const titleShown = showTitle && !titleDropped;
+            const titleHeight = titleShown ? titleDrawnSize + 4 + titleSpacing : 0;
+            const gaugeUnderTitle = showTitle && String((titleCfg.gaugePosition.value as { value?: string })?.value || "centre") === "top";
 
             // ── Scale bounds (NEXUS cycle-15 §1) ────────────────────────
             // Bound ends are used exactly as delivered. An UNBOUND end is
@@ -873,6 +902,9 @@ export class Visual implements IVisual {
                 // The tooltip is the last place an out-of-range reading could be
                 // recovered, so it reports the raw measure, never the clamp.
                 this.currentTooltipItems = [{ displayName: "Value", value: fmtV(rawVal) }];
+                // A title left out for want of height stays in the tooltip and,
+                // through the aria-label built from these items, the accessible name.
+                if (titleDropped) this.currentTooltipItems.unshift({ displayName: "Title", value: titleCfg.titleText.value });
                 if (bandingMode === "targetRelative" && targetVal === 0) {
                     this.currentTooltipItems.push({
                         displayName: "Banding",
