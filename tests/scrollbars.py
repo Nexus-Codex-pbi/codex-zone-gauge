@@ -33,6 +33,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
 
 CHECK_JS = r"""() => {
+// Fix round 3: the TITLE is judged on painted ink, not its font box (the box includes the font's whole descent,
+// so "W" or a shortened "Regional..." crossed the card while painting nothing outside it). Vertical extent =
+// baseline -/+ the canvas ink ascent/descent of the shown text in the computed font; horizontal = the box.
+// An underlined title keeps the box. legacy_parity.py --titles measures main's ink independently, by pixels.
+const ZG_INK_BOX = t => {
+  const b = t.getBoundingClientRect();
+  const cs = getComputedStyle(t);
+  if (!t.classList.contains('zone-gauge-title') || /underline/.test(cs.textDecorationLine || cs.textDecoration)) return b;
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const m = ctx.measureText(t.textContent || '');
+  const ctm = t.getScreenCTM();
+  const base = ctm.f + ctm.d * parseFloat(t.getAttribute('y') || '0');
+  return { left: b.left, right: b.right, width: b.width, top: base - m.actualBoundingBoxAscent * ctm.d,
+           bottom: base + m.actualBoundingBoxDescent * ctm.d, height: (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) * ctm.d };
+};
   const problems = [];
   const root = document.getElementById('host');
   const label = e => e === document.documentElement ? 'html' : e === document.body ? 'body' : e === root ? 'root'
@@ -58,7 +74,7 @@ CHECK_JS = r"""() => {
       if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') { hidden = true; break; }
     }
     if (hidden) continue;
-    const b = t.getBoundingClientRect();
+    const b = ZG_INK_BOX(t);
     if (b.width <= 0 || b.height <= 0) continue;
     texts++;
     const out = [];
@@ -75,6 +91,22 @@ CHECK_JS = r"""() => {
 }"""
 
 TITLE_JS = r"""(spec) => {
+// Fix round 3: the TITLE is judged on painted ink, not its font box (the box includes the font's whole descent,
+// so "W" or a shortened "Regional..." crossed the card while painting nothing outside it). Vertical extent =
+// baseline -/+ the canvas ink ascent/descent of the shown text in the computed font; horizontal = the box.
+// An underlined title keeps the box. legacy_parity.py --titles measures main's ink independently, by pixels.
+const ZG_INK_BOX = t => {
+  const b = t.getBoundingClientRect();
+  const cs = getComputedStyle(t);
+  if (!t.classList.contains('zone-gauge-title') || /underline/.test(cs.textDecorationLine || cs.textDecoration)) return b;
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const m = ctx.measureText(t.textContent || '');
+  const ctm = t.getScreenCTM();
+  const base = ctm.f + ctm.d * parseFloat(t.getAttribute('y') || '0');
+  return { left: b.left, right: b.right, width: b.width, top: base - m.actualBoundingBoxAscent * ctm.d,
+           bottom: base + m.actualBoundingBoxDescent * ctm.d, height: (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) * ctm.d };
+};
   const full = spec.title, setSize = spec.size, spacing = spec.spacing;
   // Fix round 2 (title against the card's height). The title's glyph box (getBoundingClientRect of an SVG
   // <text> spans the font's ascent + descent, so descenders count) must lie inside the root's border box.
@@ -89,13 +121,13 @@ TITLE_JS = r"""(spec) => {
   const drawn = !!t && getComputedStyle(t).display !== 'none' && t.getClientRects().length > 0 && (t.textContent || '').trim() !== '';
   const info = { drawn, size: drawn ? parseFloat(getComputedStyle(t).fontSize) : null, shown: drawn ? t.textContent : null };
   if (drawn) {
-    const b = t.getBoundingClientRect();
+    const b = ZG_INK_BOX(t);
     const out = [];
     if (b.left < rb.left - tol) out.push(`left ${(rb.left - b.left).toFixed(1)}`);
     if (b.right > rb.right + tol) out.push(`right ${(b.right - rb.right).toFixed(1)}`);
     if (b.top < rb.top - tol) out.push(`top ${(rb.top - b.top).toFixed(1)}`);
     if (b.bottom > rb.bottom + tol) out.push(`bottom ${(b.bottom - rb.bottom).toFixed(1)}`);
-    if (out.length) problems.push(`T1 title glyph box leaves the card by ${out.join(', ')} px`);
+    if (out.length) problems.push(`T1 title ink leaves the card by ${out.join(', ')} px`);
     info.bottom = +(b.bottom - rb.top).toFixed(2);
     if (t.getAttribute('aria-label') !== full) problems.push(`T2 drawn title aria-label "${(t.getAttribute('aria-label') || '').slice(0, 24)}" is not the full title`);
     if (t.getAttribute('data-full-text') !== full) problems.push('T2 drawn title data-full-text is not the full title');

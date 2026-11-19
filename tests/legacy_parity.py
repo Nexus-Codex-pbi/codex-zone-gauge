@@ -222,7 +222,7 @@ def main_titles(jobs, only=''):
     print(f'PARITY titles quirks head vs main: {same}/{len(cases)} identical; {len(diff) - len(unregistered)} registered; '
           f'{len(unregistered)} unregistered; {len(stale)} stale; {len(fitted)} fitted-on-main; {len(unexplained)} unexplained; '
           f'{len(unknown)} unknown; {len(findings)} findings; main title ink outside the card in {len(outside_main)} '
-          f'(font box outside but ink inside in {len(box_only)}); registered by group {by_group}')
+          f'(scrollbars T1 canvas-ink outside but pixel ink inside in {len(box_only)}); registered by group {by_group}')
     for n in unregistered[:40]:
         print(f'  DIFFERS {n} (main title ink outside card: {res[("main", n)]["outside"]}, ink {res[("main", n)]["ink"]})')
     for n in stale[:20]:
@@ -232,7 +232,7 @@ def main_titles(jobs, only=''):
     for n in unexplained[:20]:
         print(f'  UNEXPLAINED {n}: more than the title, the gauge transform and the title accessible-name item changed')
     for n in box_only[:20]:
-        print(f'  INK-INSIDE {n}: font box crossed the card on main, ink {res[("main", n)]["ink"]}')
+        print(f'  INK-INSIDE {n}: scrollbars T1 (canvas ink) crossed the card on main, pixel ink {res[("main", n)]["ink"]}')
     for n in unknown[:5]:
         print(f'  UNKNOWN {n}')
     for f in findings[:5]:
