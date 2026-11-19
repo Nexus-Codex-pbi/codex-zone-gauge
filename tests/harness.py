@@ -150,6 +150,13 @@ def title_cases():
                 case = _case(f'title{fs}__pressureDial__{w}x{h}__{key}__spacing40', (w, h), 'light', 'realistic', objects)
                 case['title'] = text
                 out.append(case)
+    # fix round 3 (review 2): a title with no descender whose font box crosses the card while its ink fits
+    # (main painted "W" at x=8-57, y=20-56 on the 60 px tile); head must equal main here
+    objects = deep_merge(deep_merge(style_objects('pressureDial'), title_objects(True, 'W')),
+                         {'titleSettings': {'titleFontSize': 53, 'titleSpacing': 17}})
+    case = _case('title53__pressureDial__126x60__W__spacing17', (126, 60), 'light', 'realistic', objects)
+    case['title'] = 'W'
+    out.append(case)
     for case in out:
         ts = case['objects']['titleSettings']
         case['title_size'], case['title_spacing'] = ts['titleFontSize'], ts.get('titleSpacing', 10)

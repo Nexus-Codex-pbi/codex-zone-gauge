@@ -642,9 +642,17 @@ export class Visual implements IVisual {
                     .style("display", null);
                 fitLabel(this.titleEl, Math.max(1, width - 16));
                 const titleNode = this.titleEl.node() as SVGTextElement;
+                // Fit is judged on PAINTED INK (fix round 3), not the font box:
+                // the box includes the font's whole descent even under a title
+                // with no descender ("W", or a shortened "Regional..."), so the
+                // box rule resized titles whose ink fitted on main. A box that
+                // fits needs no ink measure; an underlined title keeps the box
+                // (the underline's own position is not measured here).
                 const titleFits = (): boolean => {
                     const box = titleNode.getBBox();
-                    return box.y + box.height <= height + 0.5;
+                    if (box.y + box.height <= height + 0.5) return true;
+                    if (titleCfg.titleUnderline.value) return false;
+                    return this.titleInkBottom(titleNode) <= height + 0.5;
                 };
                 if (!titleFits()) {
                     titleDropped = true;
@@ -1143,6 +1151,22 @@ export class Visual implements IVisual {
         const n = Number(raw);
         return isFinite(n) ? n : null;
     }
+
+    /** Lowest painted row of the title's glyphs: its baseline plus the ink
+     *  descent of the text actually shown, measured on a detached 2D canvas
+     *  with the title's computed font (the text-measurement approach of
+     *  powerbi-visuals-utils-formattingutils; nothing is attached or fetched). */
+    private titleInkBottom(node: SVGTextElement): number {
+        if (!this.inkContext) this.inkContext = document.createElement("canvas").getContext("2d");
+        const ink = this.inkContext;
+        const box = node.getBBox();
+        if (!ink) return box.y + box.height;
+        const cs = getComputedStyle(node);
+        ink.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        const metrics = ink.measureText(node.textContent || "");
+        return parseFloat(node.getAttribute("y") || "0") + metrics.actualBoundingBoxDescent;
+    }
+    private inkContext: CanvasRenderingContext2D | null = null;
 
     /** Empty state — also the VALIDATION state. `messageKey` names the string
      *  to show: the default "drop a measure here" prompt, or a specific reason

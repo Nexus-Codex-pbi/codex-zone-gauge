@@ -11,23 +11,30 @@ the newest production-GUID package in dist/ -- in two page setups, and compares 
              render must be identical (DOM and PNG) to main's quirks render of the same case, which has no
              scrollbar. Any other change in a registered case fails as UNEXPLAINED.
              A group with "kind": "markup-only" registers cases whose pixels must equal main's while the DOM
-             differs (shared accent cap); a pixel change in such a case fails as UNEXPLAINED in either setup.
+             differs (shared accent cap); a pixel change in such a case fails as UNEXPLAINED in either setup, and so
+             does any DOM change other than the inline max-width / max-height on the two accent elements
+             (fix round 3: the whole DOM used to be waived, so an accessible-name change passed).
 
   main vs dist  must be identical in both setups (proves main renders like the shipped package); any difference
                 is printed by name.
 
   python3 tests/legacy_parity.py [--jobs 2] [--build]
   python3 tests/legacy_parity.py --titles [--jobs 2] [--build]
-      fix round 2 title matrix (tests/harness.title_cases(), 360 cases), quirks page, scrollbars hidden, head vs
-      main. A case may differ only when registered in a "matrix": "titles" group AND main's title glyph box was
-      measured outside the card in that very render (scrollbars.TITLE_JS rule T1); a registered case whose title
-      fitted on main fails as FITTED-ON-MAIN, a registered case that no longer differs as STALE.
+      fix round 2 title matrix (tests/harness.title_cases()), quirks page, scrollbars hidden, head vs main. A case
+      may differ only when registered in a "matrix": "titles" group AND main's title INK was measured outside the
+      card in that very render (screenshot difference with only the title hidden; fix round 3) AND the DOM outside
+      the title, the gauge fit transform and a left-out title's accessible-name item equals main's. A registered
+      case whose ink fitted on main fails as FITTED-ON-MAIN, one that no longer differs as STALE, one where more
+      changed as UNEXPLAINED.
+  python3 tests/legacy_parity.py --plant
+      planted controls for the rules above (aria-label in ZS1 and ZT1, a registration whose ink fitted on main).
 Prints "PARITY <setup> <a> vs <b>: N/M identical; R registered; U unregistered; S stale; X unexplained; F findings"
 and exits 1 on any unregistered or unexplained difference, a stale registration (a registered case that no longer
 differs), a render finding, or a main-vs-dist difference.
 """
 import argparse
 import json
+import re
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -39,9 +46,75 @@ import harness  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SETUPS = {'quirks': ('quirks', False), 'standards': ('standards', True)}  # setup -> (page, real scrollbars)
+ZS1_PLANT_CASE = 'state-too-small__60x40__light'
+ZT1_PLANT_CASE = 'title72__pressureDial__90x60__long'
+FITTED_PLANT_CASE = 'title72__speedometer__120x80__long'  # review 2: main's ellipsis ink at x=12-63, y=65-75
+# planted control (fix round 3): an accessible-name change the pixels cannot show
+ARIA_PLANT_JS = "() => document.querySelector('svg.zone-gauge-svg').setAttribute('aria-label', 'Incorrect status')"
 
 
-def render_batch(batch):
+def accent_mask(dom):
+    """Markup-only exception (fix round 3): remove ONLY the inline max-width / max-height the shared accent cap
+    writes on the two corner-accent elements; everything else in the DOM must still equal main's."""
+    out = []
+    for line in dom.split('\n'):
+        if 'codex-card-signature' in line:
+            line = re.sub(r'\s*max-(?:width|height):\s*[^;"]*;', '', line).replace(' style=""', '')
+        out.append(line)
+    return '\n'.join(out)
+
+
+def title_mask(dom, title):
+    """Registered title case (fix round 3): remove what the title fix may change -- the title element and its
+    text, the gauge's fit transform (and the label font sizes fitted at that scale), and the "Title: ..." item a
+    left-out title adds to the accessible name.
+    Everything else must still equal main's."""
+    out, skip, inst = [], None, None
+    for line in dom.split('\n'):
+        depth = len(line) - len(line.lstrip(' '))
+        if inst is not None and depth <= inst:
+            inst = None
+        if inst is not None:
+            # inside the instrument: a fitted label's font-size follows the gauge scale (fitText measures getBBox,
+            # whose width moves with glyph hinting at the rendered size); its text and every other attribute stay
+            line = re.sub(r'font-size: [\d.]+px;', 'font-size: <fit>;', line)
+        if 'class="alt-instrument-group"' in line:
+            inst = depth
+        if skip is not None:
+            if depth > skip and line.strip():
+                continue
+            skip = None
+        if 'class="zone-gauge-title"' in line:
+            skip = depth
+            continue
+        line = re.sub(r'transform="translate\([^)]*\) scale\([^)]*\)"', 'transform="<gauge fit>"', line)
+        line = line.replace(f'aria-label="Title: {title}. ', 'aria-label="')
+        out.append(line)
+    return '\n'.join(out)
+
+
+INK_PAD = 200
+
+
+def ink_outside(page, w, h):
+    """Main's painted title ink: the render with the title shown minus the same render with only the title hidden,
+    on a viewport INK_PAD px larger than the tile (the SVG overflows visibly). Returns (outside, bbox)."""
+    from io import BytesIO
+    import numpy
+    from PIL import Image
+    page.set_viewport_size({'width': w + INK_PAD, 'height': h + INK_PAD})
+    shown = numpy.asarray(Image.open(BytesIO(page.screenshot())).convert('RGB')).astype(int)
+    page.evaluate("() => { const t = document.querySelector('.zone-gauge-title'); if (t) t.style.display = 'none'; }")
+    hidden = numpy.asarray(Image.open(BytesIO(page.screenshot())).convert('RGB')).astype(int)
+    diff = (abs(shown - hidden).sum(axis=2) > 0)
+    ys, xs = numpy.nonzero(diff)
+    if not len(ys):
+        return False, None
+    bbox = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
+    return bool(bbox[2] >= w or bbox[3] >= h), bbox
+
+
+def render_batch(batch, plant=None):
     items = batch
     by_name = {c['name']: c for c in harness.cases()}
     bundles = {k: harness.bundle_for(k) for k in ('head', 'main', 'dist')}
@@ -55,19 +128,21 @@ def render_batch(batch):
                     continue
                 try:
                     context, page, errors, receipts = harness.open_case(browser, bundles[kind], mode, by_name[name])
+                    if plant and kind == 'head' and name == plant[0]:
+                        page.evaluate(plant[1])
                     dom = page.evaluate('zgSerialize()')
                     png = page.screenshot()
                     context.close()
-                    rec = {'dom': harness.sha(dom.encode()), 'png': harness.sha(png),
+                    rec = {'dom': harness.sha(dom.encode()), 'png': harness.sha(png), 'dom_accent': harness.sha(accent_mask(dom).encode()),
                            'finding': (f'pageerror {errors[:1]}' if errors else f'renderingFailed {receipts["failed"][:1]}' if receipts['failed'] else None)}
                 except Exception as error:
-                    rec = {'dom': None, 'png': None, 'finding': f'HARNESS {str(error).splitlines()[0][:200]}'}
+                    rec = {'dom': None, 'png': None, 'dom_accent': None, 'finding': f'HARNESS {str(error).splitlines()[0][:200]}'}
                 out.append(((setup, kind, name), rec))
             browser.close()
     return out
 
 
-def title_batch(items):
+def title_batch(items, plant=None):
     import scrollbars
     by_name = {c['name']: c for c in harness.title_cases()}
     bundles = {k: harness.bundle_for(k) for k in ('head', 'main')}
@@ -79,20 +154,46 @@ def title_batch(items):
             try:
                 context, page, errors, receipts = harness.open_case(browser, bundles[kind], 'quirks', case)
                 t = page.evaluate(scrollbars.TITLE_JS, {'title': case['title'], 'size': case['title_size'], 'spacing': case['title_spacing']})
+                if plant and kind == 'head' and name == plant[0]:
+                    page.evaluate(plant[1])
                 dom = page.evaluate('zgSerialize()')
                 png = page.screenshot()
+                ink = ink_outside(page, *case['size']) if kind == 'main' else (None, None)
                 context.close()
                 rec = {'dom': harness.sha(dom.encode()), 'png': harness.sha(png),
-                       'outside': any(p.startswith('T1') for p in t['problems']), 'bottom': t['info'].get('bottom'),
+                       'dom_title': harness.sha(title_mask(dom, case['title']).encode()),
+                       'box_outside': any(p.startswith('T1') for p in t['problems']), 'outside': ink[0], 'ink': ink[1],
+                       'bottom': t['info'].get('bottom'),
                        'finding': (f'pageerror {errors[:1]}' if errors else f'renderingFailed {receipts["failed"][:1]}' if receipts['failed'] else None)}
             except Exception as error:
-                rec = {'dom': None, 'png': None, 'outside': None, 'finding': f'HARNESS {str(error).splitlines()[0][:200]}'}
+                rec = {'dom': None, 'png': None, 'dom_title': None, 'outside': None, 'ink': None, 'finding': f'HARNESS {str(error).splitlines()[0][:200]}'}
             out.append(((kind, name), rec))
         browser.close()
     return out
 
 
-def main_titles(jobs):
+def title_verdict(names, res, registered):
+    """Title-matrix rule. A case may differ from main only when registered, main's title INK left the card in that
+    render (screenshot difference, fix round 3; the font box is no longer the measure), and everything outside the
+    title, the gauge's fit transform and the left-out title's accessible-name item equals main (UNEXPLAINED)."""
+    same, diff, findings = 0, [], []
+    for n in names:
+        h, m = res[('head', n)], res[('main', n)]
+        for r, k in ((h, 'head'), (m, 'main')):
+            if r['finding']:
+                findings.append(f'{k} {n}: {r["finding"]}')
+        if h['dom'] == m['dom'] and h['png'] == m['png']:
+            same += 1
+        else:
+            diff.append(n)
+    unregistered = [n for n in diff if n not in registered]
+    stale = [n for n in registered if n in names and n not in diff]
+    fitted = [n for n in registered if n in names and res[('main', n)]['outside'] is not True]
+    unexplained = [n for n in diff if n in registered and res[('head', n)]['dom_title'] != res[('main', n)]['dom_title']]
+    return same, diff, unregistered, stale, fitted, unexplained, findings
+
+
+def main_titles(jobs, only=''):
     for kind in ('head', 'main'):
         harness.bundle_for(kind)
     reg = json.loads((HERE / 'registered_deltas.json').read_text())
@@ -103,54 +204,123 @@ def main_titles(jobs):
                 registered[name] = entry['name']
     cases = [c['name'] for c in harness.title_cases()]
     unknown = [n for n in registered if n not in cases]
+    if only:  # mutant runs: a subset; registrations outside it are not judged
+        cases = [n for n in cases if any(k in n for k in only.split(',') if k)]
+        if not cases:
+            sys.exit(f'--cases {only!r} matched no title case (a dead filter is a harness error)')
+        registered = {n: g for n, g in registered.items() if n in cases}
     items = [(k, n) for k in ('head', 'main') for n in cases]
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         res = dict(r for part in pool.map(title_batch, [items[i::jobs] for i in range(jobs)]) for r in part)
-    same, diff, findings = 0, [], []
-    for n in cases:
-        h, m = res[('head', n)], res[('main', n)]
-        for r, k in ((h, 'head'), (m, 'main')):
-            if r['finding']:
-                findings.append(f'{k} {n}: {r["finding"]}')
-        if h['dom'] == m['dom'] and h['png'] == m['png']:
-            same += 1
-        else:
-            diff.append(n)
-    unregistered = [n for n in diff if n not in registered]
-    stale = [n for n in registered if n in cases and n not in diff]
-    fitted = [n for n in registered if n in cases and res[('main', n)]['outside'] is not True]
+    same, diff, unregistered, stale, fitted, unexplained, findings = title_verdict(cases, res, registered)
     outside_main = [n for n in cases if res[('main', n)]['outside']]
+    box_only = [n for n in cases if res[('main', n)].get('box_outside') and not res[('main', n)]['outside']]
     by_group = {}
     for n in diff:
         if n in registered:
             by_group[registered[n]] = by_group.get(registered[n], 0) + 1
     print(f'PARITY titles quirks head vs main: {same}/{len(cases)} identical; {len(diff) - len(unregistered)} registered; '
-          f'{len(unregistered)} unregistered; {len(stale)} stale; {len(fitted)} fitted-on-main; {len(unknown)} unknown; '
-          f'{len(findings)} findings; main title outside the card in {len(outside_main)}; registered by group {by_group}')
+          f'{len(unregistered)} unregistered; {len(stale)} stale; {len(fitted)} fitted-on-main; {len(unexplained)} unexplained; '
+          f'{len(unknown)} unknown; {len(findings)} findings; main title ink outside the card in {len(outside_main)} '
+          f'(font box outside but ink inside in {len(box_only)}); registered by group {by_group}')
     for n in unregistered[:40]:
-        print(f'  DIFFERS {n} (main title outside card: {res[("main", n)]["outside"]}, bottom {res[("main", n)]["bottom"]})')
+        print(f'  DIFFERS {n} (main title ink outside card: {res[("main", n)]["outside"]}, ink {res[("main", n)]["ink"]})')
     for n in stale[:20]:
         print(f'  STALE {n}')
     for n in fitted[:20]:
-        print(f'  FITTED-ON-MAIN {n}: registered, but main drew its title inside the card')
+        print(f'  FITTED-ON-MAIN {n}: registered, but main painted all its title ink inside the card (ink {res[("main", n)]["ink"]})')
+    for n in unexplained[:20]:
+        print(f'  UNEXPLAINED {n}: more than the title, the gauge transform and the title accessible-name item changed')
+    for n in box_only[:20]:
+        print(f'  INK-INSIDE {n}: font box crossed the card on main, ink {res[("main", n)]["ink"]}')
     for n in unknown[:5]:
         print(f'  UNKNOWN {n}')
     for f in findings[:5]:
         print('  FINDING', f)
-    return 1 if (unregistered or stale or fitted or unknown or findings) else 0
+    return 1 if (unregistered or stale or fitted or unexplained or unknown or findings) else 0
+
+
+def run_plants():
+    """Planted controls (fix round 3): an aria-label change the pixels cannot show, in the markup-only ZS1 case
+    and in a registered ZT1 title case. Each must be caught as UNEXPLAINED by the very rule the gate applies."""
+    reg = json.loads((HERE / 'registered_deltas.json').read_text())
+    markup_only = {n for e in reg['groups'] if e.get('kind') == 'markup-only' for n in e['cases']}
+    titles_reg = {n: e['name'] for e in reg['groups'] if e.get('matrix') == 'titles' for n in e['cases']}
+    assert ZS1_PLANT_CASE in markup_only and ZT1_PLANT_CASE in titles_reg, 'plant cases must be registered'
+    lines, caught = [], 0
+    for planted in (False, True):
+        plant = (ZS1_PLANT_CASE, ARIA_PLANT_JS) if planted else None
+        res = dict(render_batch([(s, k, ZS1_PLANT_CASE) for s in SETUPS for k in ('head', 'main')], plant))
+        bad = cases_unexplained(res, [ZS1_PLANT_CASE], {ZS1_PLANT_CASE}, markup_only)
+        same_px = all(res[(st, 'head', ZS1_PLANT_CASE)]['png'] == res[('quirks', 'main', ZS1_PLANT_CASE)]['png'] for st in SETUPS)
+        lines.append(f'PLANT zs1-aria-label{"" if planted else " (control, unplanted)"}: '
+                     f'{"CAUGHT" if bad else "not flagged"} {bad}; head pixels equal main quirks in both setups: {same_px} '
+                     f'(the pre-round-3 markup-only rule judged pixels only)')
+        if planted == bool(bad):
+            caught += 1
+        plant = (ZT1_PLANT_CASE, ARIA_PLANT_JS) if planted else None
+        res = dict(title_batch([(k, ZT1_PLANT_CASE) for k in ('head', 'main')], plant))
+        verdict = title_verdict([ZT1_PLANT_CASE], res, titles_reg)
+        bad = verdict[5]
+        lines.append(f'PLANT zt1-aria-label{"" if planted else " (control, unplanted)"}: '
+                     f'{"CAUGHT" if bad else "not flagged"} {bad}; registered, differs, main ink outside '
+                     f'{res[("main", ZT1_PLANT_CASE)]["outside"]} (all the pre-round-3 title rule checked)')
+        if planted == bool(bad):
+            caught += 1
+    # a registration whose title ink fitted on main must fail as FITTED-ON-MAIN (review 2: 7 of 80 did); the
+    # control is a registered case whose ink really leaves the card
+    res = dict(title_batch([(k, n) for k in ('head', 'main') for n in (FITTED_PLANT_CASE, ZT1_PLANT_CASE)]))
+    fitted = title_verdict([FITTED_PLANT_CASE, ZT1_PLANT_CASE], res, {FITTED_PLANT_CASE: 'PLANT', ZT1_PLANT_CASE: 'ZT1'})[4]
+    ok_plant, ok_control = FITTED_PLANT_CASE in fitted, ZT1_PLANT_CASE not in fitted
+    caught += ok_plant + ok_control
+    lines.append(f'PLANT fitted-on-main-registered ({FITTED_PLANT_CASE}, main ink {res[("main", FITTED_PLANT_CASE)]["ink"]}): '
+                 f'{"CAUGHT" if ok_plant else "MISSED"}')
+    lines.append(f'PLANT fitted-on-main control ({ZT1_PLANT_CASE}, main ink {res[("main", ZT1_PLANT_CASE)]["ink"]}): '
+                 f'{"not flagged" if ok_control else "FLAGGED"}')
+    print('\n'.join(lines))
+    print(f'PARITY PLANTS: {caught}/6 as expected (3 plants caught, 3 unplanted controls clean)')
+    return 0 if caught == 6 else 1
+
+
+def cases_unexplained(res, names, allowed, markup_only):
+    """Registered-case rule for the main matrix, both setups. Standards: head standards must equal main quirks
+    (scrollbar removed). Markup-only (ZS1): pixels equal main's AND the DOM equals main's after removing only the
+    accent's inline max-width/max-height (fix round 3; the whole DOM used to be waived)."""
+    out = []
+    for n in names:
+        if n not in allowed:
+            continue
+        ref = res[('quirks', 'main', n)]
+        for setup in SETUPS:
+            hd = res[(setup, 'head', n)]
+            if n in markup_only:
+                ok = hd['dom_accent'] == ref['dom'] and hd['png'] == ref['png']
+            elif setup == 'standards':
+                ok = hd['dom'] == ref['dom'] and hd['png'] == ref['png']
+            else:
+                continue
+            if not ok:
+                out.append(f'{setup}:{n}')
+    return out
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--jobs', type=int, default=2)
     ap.add_argument('--titles', action='store_true')
+    ap.add_argument('--cases', default='', help='--titles only: comma-separated substrings of title case names (mutant runs)')
+    ap.add_argument('--plant', action='store_true', help='fix round 3 planted controls: aria-label change in ZS1 and ZT1')
     ap.add_argument('--build', action='store_true', help='rebuild the head bundle into $ZG_OUT first (node tests/build.cjs)')
     args = ap.parse_args()
     jobs = max(1, min(2, args.jobs))  # at most 2 headless Chromium at a time (one per worker)
     if args.build:
         harness.build_head()
+    if args.plant:
+        for kind in ('head', 'main', 'dist'):
+            harness.bundle_for(kind)
+        sys.exit(run_plants())
     if args.titles:
-        sys.exit(main_titles(jobs))
+        sys.exit(main_titles(jobs, args.cases))
     for kind in ('head', 'main', 'dist'):
         harness.bundle_for(kind)
     reg = json.loads((HERE / 'registered_deltas.json').read_text())
@@ -188,16 +358,9 @@ def main():
             allowed = registered[setup] if a == 'head' else {}
             unregistered = [(n, w) for n, w in diff if n not in allowed]
             stale = [n for n in allowed if n not in dict(diff)]
-            if a == 'head' and setup == 'standards':
-                for n, w in diff:
-                    if n in allowed:
-                        ref = res[('quirks', 'main', n)]
-                        hd = res[('standards', 'head', n)]
-                        if not ((n in markup_only or hd['dom'] == ref['dom']) and hd['png'] == ref['png']):
-                            unexplained.append(n)
-            if a == 'head' and setup == 'quirks':
-                # a markup-only delta must leave main's pixels untouched
-                unexplained += [n for n, w in diff if n in allowed and n in markup_only and w != 'dom']
+            if a == 'head':
+                unexplained = [u.split(':', 1)[1] for u in cases_unexplained(res, [n for n, w in diff], allowed, markup_only)
+                               if u.startswith(setup + ':')]
             print(f'PARITY {setup} {a} vs {b}: {same}/{len(cases)} identical; {len(diff) - len(unregistered)} registered; '
                   f'{len(unregistered)} unregistered; {len(stale)} stale; {len(unexplained)} unexplained; {len(findings)} findings')
             for n, w in unregistered[:40]:
@@ -205,7 +368,7 @@ def main():
             for n in stale[:20]:
                 print(f'  STALE {n}')
             for n in unexplained[:20]:
-                print(f'  UNEXPLAINED {n}: head standards != main quirks (more changed than the scrollbar)')
+                print(f'  UNEXPLAINED {n}: more changed than the registered delta (scrollbar removed / accent cap markup only)')
             for f in findings[:5]:
                 print('  FINDING', f)
             if unregistered or stale or unexplained or findings:
