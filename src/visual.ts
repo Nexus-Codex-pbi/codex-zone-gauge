@@ -714,6 +714,12 @@ export class Visual implements IVisual {
                 const step = (tickCount > 1 ? Math.abs(maxVal - minVal) / (tickCount - 1) : Math.abs(maxVal - minVal)) * scale;
                 const unit = Math.pow(10, scaleDigits(step));
                 const shown = Math.round(v * scale * unit) / unit;
+                // A finite reading whose scaled tick overflows (1e307 at a
+                // percent format printed "Infinity%", fix round 3): the shared
+                // formatter shifts the exponent in text instead of multiplying.
+                // Percent only: a plain scale overflowing the same way reads
+                // "Infinity" on certified main too and is not part of this round.
+                if (modelIsPercent && !isFinite(shown) && isFinite(v)) return formatModelNumber(v, "0%", this.host.locale);
                 return modelIsPercent ? `${shown}%` : String(shown);
             };
             // GEOMETRY vs READING (NEXUS cycle-15 §1). `currentVal` is clamped
