@@ -109,7 +109,8 @@ function styleBracket(el: HTMLElement, corner: "tl" | "br", bandHex: string, opt
         capToRoot(el, opts.thickness, 0, "100%");
         el.style.background = hc ? color : accentBarGradient(color);
         el.style.borderRadius = `${opts.cardRadius}px 0 0 ${opts.cardRadius}px`;
-        hideIfNoRoom(el, opts.thickness);
+        // The bar runs the card's full height, so only its width can be too small.
+        hideIfNoRoom(el, opts.thickness, true);
         return;
     }
 
@@ -224,12 +225,12 @@ function isBorderBox(el: HTMLElement): boolean {
 /** Shrinking stops at the stroke itself: below that the accent is not drawn.
  *  Only a laid-out parent (non-zero inner box) is judged, so an update that
  *  runs before the visual sizes its root never hides a fitting accent. */
-function hideIfNoRoom(el: HTMLElement, minimum: number): void {
+function hideIfNoRoom(el: HTMLElement, minimum: number, widthOnly = false): void {
     const parent = el.parentElement;
     if (!parent) return;
     const w = parent.clientWidth;
     const h = parent.clientHeight;
-    if (w > 0 && h > 0 && (w < minimum || h < minimum)) el.style.display = "none";
+    if (w > 0 && h > 0 && (w < minimum || (!widthOnly && h < minimum))) el.style.display = "none";
 }
 
 /**
