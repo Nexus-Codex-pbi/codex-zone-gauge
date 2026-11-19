@@ -325,6 +325,18 @@
     "title144__pressureDial__120x80__short__spacing40",
     "title144__pressureDial__120x80__long__spacing40"
    ]
+  },
+  {
+   "name": "ZS1-accent-capped-to-the-card-where-it-was-larger",
+   "kind": "markup-only",
+   "setups": [
+    "quirks",
+    "standards"
+   ],
+   "reason": "Shared-code round 1 (_shared/formatting/cardSignature.ts): the corner accent gets an inline max-width/max-height only on an axis where it is larger than the root's inner box, so it shrinks instead of overflowing (with an 8 px border at 90x60 the old accent scrolled the document 15/19 px). In this matrix only the 60x40 too-small state has an accent taller than the card; main clipped it at the card edge, head caps it there, and the pixels are identical. legacy_parity.py fails this case if its pixels differ from main.",
+   "cases": [
+    "state-too-small__60x40__light"
+   ]
   }
  ]
 }

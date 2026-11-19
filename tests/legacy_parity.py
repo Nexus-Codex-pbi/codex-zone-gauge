@@ -10,6 +10,8 @@ the newest production-GUID package in dist/ -- in two page setups, and compares 
              cases, and a registered standards case must be exactly "the scrollbar removed": head's standards
              render must be identical (DOM and PNG) to main's quirks render of the same case, which has no
              scrollbar. Any other change in a registered case fails as UNEXPLAINED.
+             A group with "kind": "markup-only" registers cases whose pixels must equal main's while the DOM
+             differs (shared accent cap); a pixel change in such a case fails as UNEXPLAINED in either setup.
 
   main vs dist  must be identical in both setups (proves main renders like the shipped package); any difference
                 is printed by name.
@@ -153,12 +155,15 @@ def main():
         harness.bundle_for(kind)
     reg = json.loads((HERE / 'registered_deltas.json').read_text())
     registered = {s: {} for s in SETUPS}
+    markup_only = set()  # cases whose registered delta is "same pixels as main, accent markup differs"
     for entry in reg['groups']:
         if entry.get('matrix', 'cases') != 'cases':
             continue
+        if entry.get('kind') == 'markup-only':
+            markup_only.update(entry['cases'])
         for setup in entry['setups']:
             for name in entry['cases']:
-                registered[setup][name] = entry['reason']
+                registered[setup].setdefault(name, entry['reason'])
     cases = [c['name'] for c in harness.cases()]
     unknown = [n for s in registered for n in registered[s] if n not in cases]
     items = [(s, k, n) for s in SETUPS for k in ('head', 'main', 'dist') for n in cases]
@@ -188,8 +193,11 @@ def main():
                     if n in allowed:
                         ref = res[('quirks', 'main', n)]
                         hd = res[('standards', 'head', n)]
-                        if not (hd['dom'] == ref['dom'] and hd['png'] == ref['png']):
+                        if not ((n in markup_only or hd['dom'] == ref['dom']) and hd['png'] == ref['png']):
                             unexplained.append(n)
+            if a == 'head' and setup == 'quirks':
+                # a markup-only delta must leave main's pixels untouched
+                unexplained += [n for n, w in diff if n in allowed and n in markup_only and w != 'dom']
             print(f'PARITY {setup} {a} vs {b}: {same}/{len(cases)} identical; {len(diff) - len(unregistered)} registered; '
                   f'{len(unregistered)} unregistered; {len(stale)} stale; {len(unexplained)} unexplained; {len(findings)} findings')
             for n, w in unregistered[:40]:
