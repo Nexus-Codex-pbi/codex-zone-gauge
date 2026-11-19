@@ -1,4 +1,8 @@
 .zone-gauge-svg {
+    /* Block, not inline: an inline SVG sits on a text baseline, and in a
+       standards-mode page (Power BI Desktop) the descender gap under it made
+       the document 4 px taller than the tile, so every render scrolled. */
+    display: block;
     width: 100%;
     height: 100%;
     overflow: visible;
