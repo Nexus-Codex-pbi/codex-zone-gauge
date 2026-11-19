@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Legacy parity for Zone Gauge (real-scrollbar fix round 1).
+
+Renders every case in tests/harness.cases() with three bundles -- head ($ZG_OUT/bundle), main (git archive) and
+the newest production-GUID package in dist/ -- in two page setups, and compares the normalised DOM + PNG:
+
+  quirks     no doctype, scrollbars HIDDEN (the old harness page): head must equal main everywhere, except the
+             cases tests/registered_deltas.json names for mode "quirks" (expected: none).
+  standards  <!DOCTYPE html>, REAL scrollbars (Power BI Desktop): head may differ from main only in registered
+             cases, and a registered standards case must be exactly "the scrollbar removed": head's standards
+             render must be identical (DOM and PNG) to main's quirks render of the same case, which has no
+             scrollbar. Any other change in a registered case fails as UNEXPLAINED.
+
+  main vs dist  must be identical in both setups (proves main renders like the shipped package); any difference
+                is printed by name.
+
+  python3 tests/legacy_parity.py [--jobs 2]
+Prints "PARITY <setup> <a> vs <b>: N/M identical; R registered; U unregistered; S stale; X unexplained; F findings"
+and exits 1 on any unregistered or unexplained difference, a stale registration (a registered case that no longer
+differs), a render finding, or a main-vs-dist difference.
+"""
+import argparse
+import json
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import harness  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+SETUPS = {'quirks': ('quirks', False), 'standards': ('standards', True)}  # setup -> (page, real scrollbars)
+
+
+def render_batch(batch):
+    items = batch
+    by_name = {c['name']: c for c in harness.cases()}
+    bundles = {k: harness.bundle_for(k) for k in ('head', 'main', 'dist')}
+    out = []
+    with sync_playwright() as runner:
+        for setup in SETUPS:  # one browser at a time per worker
+            mode, real = SETUPS[setup]
+            browser = harness.launch(runner, real_scrollbars=real)
+            for (s, kind, name) in items:
+                if s != setup:
+                    continue
+                try:
+                    context, page, errors, receipts = harness.open_case(browser, bundles[kind], mode, by_name[name])
+                    dom = page.evaluate('zgSerialize()')
+                    png = page.screenshot()
+                    context.close()
+                    rec = {'dom': harness.sha(dom.encode()), 'png': harness.sha(png),
+                           'finding': (f'pageerror {errors[:1]}' if errors else f'renderingFailed {receipts["failed"][:1]}' if receipts['failed'] else None)}
+                except Exception as error:
+                    rec = {'dom': None, 'png': None, 'finding': f'HARNESS {str(error).splitlines()[0][:200]}'}
+                out.append(((setup, kind, name), rec))
+            browser.close()
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--jobs', type=int, default=2)
+    args = ap.parse_args()
+    jobs = max(1, min(2, args.jobs))  # at most 2 headless Chromium at a time (one per worker)
+    for kind in ('head', 'main', 'dist'):
+        harness.bundle_for(kind)
+    reg = json.loads((HERE / 'registered_deltas.json').read_text())
+    registered = {s: {} for s in SETUPS}
+    for entry in reg['groups']:
+        for setup in entry['setups']:
+            for name in entry['cases']:
+                registered[setup][name] = entry['reason']
+    cases = [c['name'] for c in harness.cases()]
+    unknown = [n for s in registered for n in registered[s] if n not in cases]
+    items = [(s, k, n) for s in SETUPS for k in ('head', 'main', 'dist') for n in cases]
+    with ProcessPoolExecutor(max_workers=jobs) as pool:
+        res = dict(r for part in pool.map(render_batch, [items[i::jobs] for i in range(jobs)]) for r in part)
+    status = 0
+    if unknown:
+        print(f'PARITY registered_deltas.json names {len(unknown)} cases that do not exist: {unknown[:5]}')
+        status = 1
+    for setup in SETUPS:
+        for a, b in (('dist', 'main'), ('head', 'main')):
+            same, diff, findings, unexplained = 0, [], [], []
+            for n in cases:
+                ra, rb = res[(setup, a, n)], res[(setup, b, n)]
+                for r, k in ((ra, a), (rb, b)):
+                    if r['finding']:
+                        findings.append(f'{k} {n}: {r["finding"]}')
+                if ra['dom'] == rb['dom'] and ra['png'] == rb['png']:
+                    same += 1
+                else:
+                    diff.append((n, '+'.join(x for x in ('dom', 'png') if ra[x] != rb[x])))
+            allowed = registered[setup] if a == 'head' else {}
+            unregistered = [(n, w) for n, w in diff if n not in allowed]
+            stale = [n for n in allowed if n not in dict(diff)]
+            if a == 'head' and setup == 'standards':
+                for n, w in diff:
+                    if n in allowed:
+                        ref = res[('quirks', 'main', n)]
+                        hd = res[('standards', 'head', n)]
+                        if not (hd['dom'] == ref['dom'] and hd['png'] == ref['png']):
+                            unexplained.append(n)
+            print(f'PARITY {setup} {a} vs {b}: {same}/{len(cases)} identical; {len(diff) - len(unregistered)} registered; '
+                  f'{len(unregistered)} unregistered; {len(stale)} stale; {len(unexplained)} unexplained; {len(findings)} findings')
+            for n, w in unregistered[:40]:
+                print(f'  DIFFERS {n} ({w})')
+            for n in stale[:20]:
+                print(f'  STALE {n}')
+            for n in unexplained[:20]:
+                print(f'  UNEXPLAINED {n}: head standards != main quirks (more changed than the scrollbar)')
+            for f in findings[:5]:
+                print('  FINDING', f)
+            if unregistered or stale or unexplained or findings:
+                status = 1
+    sys.exit(status)
+
+
+if __name__ == '__main__':
+    main()
