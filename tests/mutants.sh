@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mutants for the real-scrollbar fix round 1 (M1) and the title-height fix round 2 (MT*). Each mutant reverts ONE fix line in a throw-away git-archive copy
+# Mutants for the real-scrollbar fix round 1 (M1), the title-height fix round 2 (MT*) and fix round 3 (MF*). Each mutant reverts ONE fix line in a throw-away git-archive copy
 # of HEAD (the working tree is never touched), rebuilds the harness bundle from that copy and runs the gate
 # that must catch it. A mutant SURVIVES when the gate passes; a HARNESS ERROR is a mutant whose edit anchor is
 # missing, whose edit changed nothing, whose bundle failed to build, or whose gate died without a verdict.
@@ -12,6 +12,7 @@ WORK="$OUT/mutants"
 rm -rf "$WORK"; mkdir -p "$WORK"
 
 # name | file | python regex to find (must match exactly once) | replacement | gate args (scrollbars.py)
+ONLY="${ZG_MUTANTS:-}"  # optional: comma-separated name prefixes to run (e.g. ZG_MUTANTS=MF)
 MUTANTS=(
   "M1-svg-display-block|style/visual.less|\\n    display: block;\\n|\\n|--cases standards/default/pressureDial__335x211__title-off,standards/default/state-empty__211x154__light"
   # fix round 2 (title fitted against the card height); "lit:" = literal anchor, src/visual.ts
@@ -26,11 +27,20 @@ MUTANTS=(
   "MT9-hide-dropped|src/visual.ts|lit:if (titleDropped) this.titleEl.style(\"display\", \"none\");||--titles --cases quirks/default/title72__pressureDial__120x80__short__spacing40"
   "MT10-no-room-for-dropped|src/visual.ts|lit:const titleHeight = titleShown ?|const titleHeight = showTitle ?|--titles --cases quirks/default/title72__pressureDial__120x80__short__spacing40"
   "MT11-dropped-in-tooltip|src/visual.ts|lit:if (titleDropped) this.currentTooltipItems.unshift|if (false) this.currentTooltipItems.unshift|--titles --cases quirks/default/title72__pressureDial__120x80__short__spacing40"
+  # fix round 3. Gate "formats RULE FILTER" runs tests/formats.py --rule RULE --show FILTER (killed only by that named rule); "parity " runs legacy_parity.py --titles --cases <filter>.
+  "MF2a-override-skips-literals|src/visual.ts|lit:const placeholder = (i: number): boolean => !literal[i] && |const placeholder = (i: number): boolean => |formats F2 units-digits__three__dp2"
+  "MF2b-sections-from-shared-splitter|src/visual.ts|lit:return numericSections(format).map(section => {\n        const literal|return format.split(\";\").map(section => {\n        const literal|formats F2 quoted-semicolon__three__dp2"
+  "MF2c-quoted-runs-are-literal|src/visual.ts|lit:for (let k = i; k <= Math.min(end, section.length - 1); k++) mask[k] = true;||formats F2 units-digits__three__dp2"
+  "MF6a-caption-shown-once|src/visual.ts|lit:return numericSections(format).some(section => literalSpans(section).text.trim() === wanted);|return false;|formats F6a quoted-unit__caption-kg__dpmodel__pressureDial"
+  "MF6c-percent-tick-no-overflow|src/visual.ts|lit:if (modelIsPercent && !isFinite(shown) && isFinite(v)) return formatModelNumber(v, \"0%\", this.host.locale);||formats F6c fmt-percent__huge__dpmodel__pressureDial__617x335"
+  "MF3a-fit-on-ink|src/visual.ts|lit:return this.titleInkBottom(titleNode) <= height + 0.5;|return false;|parity title53__pressureDial__126x60__W,title72__speedometer__120x80__long"
+  "MF3b-ink-descent-not-font-descent|src/visual.ts|lit:metrics.actualBoundingBoxDescent;|metrics.fontBoundingBoxDescent;|parity title53__pressureDial__126x60__W,title72__speedometer__120x80__long"
 )
 
 killed=0; survived=0; errors=0
 for m in "${MUTANTS[@]}"; do
   IFS='|' read -r name file find repl gate <<<"$m"
+  if [ -n "$ONLY" ]; then keep=0; IFS=',' read -ra pre <<<"$ONLY"; for x in "${pre[@]}"; do [[ "$name" == "$x"* ]] && keep=1; done; [ $keep -eq 1 ] || continue; fi
   dir="$WORK/$name"; mkdir -p "$dir/src"
   git -C "$REPO" archive HEAD | tar -x -C "$dir/src"
   ln -s "$REPO/node_modules" "$dir/src/node_modules"
@@ -54,11 +64,24 @@ EOF
   # type-only errors count as harness errors: tsc must stay clean on the mutated copy
   if ! (cd "$dir/src" && npx tsc --noEmit -p tsconfig.json >"$dir/tsc.log" 2>&1); then
     echo "MUTANT $name: HARNESS ERROR (tsc, see $dir/tsc.log)"; errors=$((errors+1)); continue; fi
-  # shellcheck disable=SC2086
-  ZG_OUT="$dir/out" python3 "$REPO/tests/scrollbars.py" --bundle head $gate >"$dir/gate.log" 2>&1
-  rc=$?
-  verdict=$(grep -m1 '^SCROLLBARS' "$dir/gate.log" || true)
-  if [ -z "$verdict" ] || ! grep -q ', 0 harness errors' <<<"$verdict"; then
+  mkdir -p "$dir/out"; [ -d "$OUT/ref-main" ] && ln -sfn "$OUT/ref-main" "$dir/out/ref-main"
+  case "$gate" in
+    "formats "*)
+      read -r _ rule filter <<<"$gate"
+      ZG_OUT="$dir/out" python3 "$REPO/tests/formats.py" --rule "$rule" --show "$filter" >"$dir/gate.log" 2>&1; rc=$?
+      verdict=$(grep -m1 '^FORMATS' "$dir/gate.log" || true)
+      clean='(0 harness errors)' ;;
+    "parity "*)
+      ZG_OUT="$dir/out" python3 "$REPO/tests/legacy_parity.py" --titles --cases "${gate#parity }" >"$dir/gate.log" 2>&1; rc=$?
+      verdict=$(grep -m1 '^PARITY titles' "$dir/gate.log" || true)
+      clean=' 0 findings' ;;
+    *)
+      # shellcheck disable=SC2086
+      ZG_OUT="$dir/out" python3 "$REPO/tests/scrollbars.py" --bundle head $gate >"$dir/gate.log" 2>&1; rc=$?
+      verdict=$(grep -m1 '^SCROLLBARS' "$dir/gate.log" || true)
+      clean=', 0 harness errors' ;;
+  esac
+  if [ -z "$verdict" ] || ! grep -qF -- "$clean" <<<"$verdict"; then
     echo "MUTANT $name: HARNESS ERROR (gate gave no clean verdict: ${verdict:-none})"; errors=$((errors+1)); continue; fi
   if [ $rc -ne 0 ]; then echo "MUTANT $name: KILLED ($verdict)"; killed=$((killed+1))
   else echo "MUTANT $name: SURVIVED ($verdict)"; survived=$((survived+1)); fi
