@@ -26,7 +26,7 @@ import { VisualFormattingSettingsModel, textAlignFor } from "./settings";
 import { clamp, CODEX_TOKENS } from "./utils";
 
 import { toRgba, compositeOver, surfaceTone, contrastInk, mutedInk } from "./shared/colorHelpers";
-import { formatModelNumber } from "./shared/numberFormat";
+import { formatModelNumber, numericSections } from "./shared/numberFormat";
 import { Theme, accentToken, targetToken } from "./shared/bandEngine";
 import { surfaceTokens } from "./shared/designTokens";
 import { makeCornerBrackets, CardSignatureHandle } from "./shared/cardSignature";
@@ -92,16 +92,61 @@ const TITLE_GAUGE_MIN = 32;
 function withFractionDigits(format: string, digits: number): string {
     const places = Math.max(0, Math.min(15, Math.round(digits) || 0));
     const fraction = places > 0 ? "." + "0".repeat(places) : "";
-    return format.split(";").map(section => {
-        if (/\.[0#]+/.test(section)) return section.replace(/\.[0#]+/, fraction);
+    // Sections come from the shared splitter (a quoted or escaped `;` never
+    // splits), and only characters OUTSIDE quoted/escaped literal text are
+    // placeholders (fix round 3: `0" B0"` with 2 places printed "3 B0.00").
+    // A format with no literal text is rewritten exactly as before.
+    return numericSections(format).map(section => {
+        const literal = literalSpans(section).mask;
+        const placeholder = (i: number): boolean => !literal[i] && (section[i] === "0" || section[i] === "#");
+        for (let i = 0; i < section.length; i++) {
+            if (literal[i] || section[i] !== "." || !placeholder(i + 1)) continue;
+            let end = i + 1;
+            while (placeholder(end)) end++;
+            return section.slice(0, i) + fraction + section.slice(end);
+        }
         // No fraction section to replace: add one after the last digit
         // placeholder, so "$#,##0" -> "$#,##0.00" and "0%" -> "0.00%".
         let last = -1;
         for (let i = 0; i < section.length; i++) {
-            if (section[i] === "0" || section[i] === "#") last = i;
+            if (placeholder(i)) last = i;
         }
         return last < 0 ? section : section.slice(0, last + 1) + fraction + section.slice(last + 1);
     }).join(";");
+}
+
+/** Which characters of ONE format section are literal text ("…", '…', \x),
+ *  and that literal text joined. Not a formatter: it only says where the
+ *  author's own words are, so the digit override and the caption check never
+ *  touch them. An unterminated quote runs to the end of the section. */
+function literalSpans(section: string): { mask: boolean[]; text: string } {
+    const mask: boolean[] = new Array(section.length).fill(false);
+    let text = "";
+    for (let i = 0; i < section.length; i++) {
+        const c = section[i];
+        if (c === "\\" && i + 1 < section.length) {
+            mask[i] = mask[i + 1] = true;
+            text += section[i + 1];
+            i++;
+        } else if (c === '"' || c === "'") {
+            let end = section.indexOf(c, i + 1);
+            if (end < 0) end = section.length;
+            for (let k = i; k <= Math.min(end, section.length - 1); k++) mask[k] = true;
+            text += section.slice(i + 1, end);
+            i = end;
+        }
+    }
+    return { mask, text };
+}
+
+/** True when the category caption repeats the unit the readout already prints
+ *  from the model format's literal text (`0.0" kg"` under category "kg", fix
+ *  round 3): the card then shows "kg" once, in the readout. Any other caption,
+ *  and every format without literal text, keeps its caption. */
+function captionPrintedByReadout(caption: string | null, format: string | null, readout: string, readoutShown: boolean): boolean {
+    const wanted = (caption || "").trim();
+    if (!wanted || !format || !readoutShown || readout.indexOf(wanted) < 0) return false;
+    return numericSections(format).some(section => literalSpans(section).text.trim() === wanted);
 }
 
 /** Decimals a tick label needs so two adjacent ticks cannot print the same
@@ -833,7 +878,8 @@ export class Visual implements IVisual {
                     comparison: cCfg.showComparison.value ? parsed.comparison : null,
                     valueText: fmtV(rawVal),
                     scaleText: fmtScale,
-                    unitText: parsed.categoryLabel || "",
+                    unitText: captionPrintedByReadout(parsed.categoryLabel, modelFmt, fmtV(rawVal),
+                        !!valueCfg.showValue.value && styleKey !== "progressRing") ? "" : (parsed.categoryLabel || ""),
                     showValue: !!valueCfg.showValue.value,
                     showUnit: !!valueCfg.showLabel.value,
                     // Read the slice directly, same as every other colour on this

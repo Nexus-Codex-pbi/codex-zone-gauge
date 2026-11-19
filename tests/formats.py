@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Number-format matrix for Zone Gauge (fix round 3).
+
+Renders every case below with head ($ZG_OUT/bundle) and main (git archive) on the quirks page, scrollbars hidden,
+and compares the normalised DOM + PNG. A case may differ from main ONLY in one of the approved classes:
+
+  quoted-text      the format carries quoted text, which head prints (shared round 1)
+  quoted-percent   a quoted/escaped-free literal percent `0.0"%"` prints as text and scales nothing
+  huge-percent     a finite reading whose percentage overflowed binary64 (main printed "∞%" / "Infinity%")
+  zero-section     a text-only zero section (`0.0;(0.0);"Nil"` at 0) prints its text
+
+Any other difference fails as UNAPPROVED -- including escaped literals (`0.0\\%`), which wait on an owner decision
+and are listed as such. Head is also checked on its own (rules apply to every case, whatever main did):
+
+  F1  one unit: a readout that prints a percent unscaled (0.25 -> "0.3%") has ticks that are not scaled x100
+  F2  Decimal Places touches numeric placeholders only: value 3, `0" B0"`, 2 places -> "3.00 B0";
+      `0.0" kPa; ±0.5"`, 2 places -> "3.00 kPa; ±0.5" (a quoted semicolon is not a section break)
+  F6a a category caption equal to the unit text the readout prints is shown once
+  F6b the readout is drawn at >= 8 px, or shortened with an ellipsis and its full text in the tooltip and aria-label
+  F6c no percent tick label reads Infinity% / NaN% (a plain tick that overflows reads "Infinity" on main too: open)
+  A head-rule hit in a case whose render is byte-identical to main is certified behaviour: it is listed as legacy
+  (with counts) and does not fail this gate; a hit in a case that differs from main fails.
+
+  python3 tests/formats.py [--jobs 2] [--build] [--show SUBSTR] [--rule F2]
+Prints "FORMATS head vs main: N/M identical; A approved (by class); U unapproved; H head-rule failures; F findings"
+and exits 1 on any unapproved difference, head-rule failure, render finding or harness error.
+"""
+import argparse
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import harness  # noqa: E402
+
+FORMATS = {
+    'plain': '0.00',
+    'default': '#,0.0',
+    'currency': '$#,##0.00',
+    'percent': '0.0%',
+    'percent-quoted': '0.0"%"',
+    'percent-escaped': '0.0\\%',
+    'units-digits': '0" B0"',
+    'quoted-unit': '0.0" kg"',
+    'long-unit': '0.0" kilogrammes per cubic metre"',
+    'sections': '0.0;(0.0);"Nil"',
+    'quoted-semicolon': '0.0" kPa; ±0.5"',
+    'empty': '',
+}
+QUOTED = {'units-digits', 'quoted-unit', 'long-unit', 'quoted-semicolon'}
+DATA = {
+    'fraction': [{'category': 'North', 'value': 0.25, 'target': 0.25, 'minimum': 0, 'maximum': 1}],
+    'caption-kg': [{'category': 'kg', 'value': 0.25, 'target': 0.25, 'minimum': 0, 'maximum': 1}],
+    'three': [{'category': 'North', 'value': 3, 'target': 3, 'minimum': 0, 'maximum': 10}],
+    'zero': [{'category': 'North', 'value': 0, 'target': 0.5, 'minimum': 0, 'maximum': 1}],
+    'negative': [{'category': 'North', 'value': -0.25, 'target': 0.25, 'minimum': -1, 'maximum': 1}],
+    'huge': [{'category': 'North', 'value': 1e307, 'target': 1e307, 'minimum': 0, 'maximum': 2e307}],
+}
+OTHER_STYLES = ['speedometer', 'tachometer', 'progressRing', 'segmentedMeter', 'thermometer']
+
+
+def cases():
+    out = []
+    for fk, fmt in FORMATS.items():
+        for dk in DATA:
+            for dp in (False, True):
+                for (w, h) in ((617, 335), (110, 420)):
+                    objects = harness.deep_merge(harness.style_objects('pressureDial'), harness.title_objects(False))
+                    if dp:
+                        objects = harness.deep_merge(objects, {'valueDisplay': {'decimalPlaces': 2}})
+                    out.append(_case(f'fmt-{fk}__{dk}__{"dp2" if dp else "dpmodel"}__pressureDial__{w}x{h}', (w, h), fk, dk, dp, objects))
+        for style in OTHER_STYLES:
+            objects = harness.deep_merge(harness.style_objects(style), harness.title_objects(False))
+            out.append(_case(f'fmt-{fk}__fraction__dpmodel__{style}__335x211', (335, 211), fk, 'fraction', False, objects))
+            objects = harness.deep_merge(harness.style_objects(style), harness.title_objects(False))
+            out.append(_case(f'fmt-{fk}__caption-kg__dpmodel__{style}__335x211', (335, 211), fk, 'caption-kg', False, objects))
+    names = [c['name'] for c in out]
+    assert len(names) == len(set(names)), 'duplicate format case names'
+    return out
+
+
+def _case(name, size, fk, dk, dp, objects):
+    fmt = FORMATS[fk]
+    c = {'name': name, 'size': size, 'theme': 'light', 'data': 'realistic', 'objects': objects,
+         'extra': {'rows': DATA[dk], 'formats': {r: fmt for r in ('value', 'target', 'comparison', 'minimum', 'maximum')}},
+         'fk': fk, 'dk': dk, 'dp': dp}
+    return c
+
+
+def approved_class(case):
+    fk, dk = case['fk'], case['dk']
+    if fk in QUOTED:
+        return 'quoted-text'
+    if fk == 'percent-quoted':
+        return 'quoted-percent'
+    if fk == 'percent' and dk == 'huge':
+        return 'huge-percent'
+    if fk == 'sections' and dk == 'zero':
+        return 'zero-section'
+    return None
+
+
+EXTRACT_JS = r"""() => {
+  const root = document.getElementById('host');
+  const inst = ZG.instances.host;
+  const tips = (inst && inst.visual && inst.visual.currentTooltipItems) || [];
+  const svg = root.querySelector('svg.zone-gauge-svg') || root.querySelector('svg');
+  const g = root.querySelector('.alt-instrument-group');
+  const value = (tips.find(i => i.displayName === 'Value') || {}).value || null;
+  const texts = [];
+  let readout = null;
+  if (g) for (const t of g.querySelectorAll('text')) {
+    if (!t.getClientRects().length || getComputedStyle(t).display === 'none') continue;
+    const m = t.getScreenCTM();
+    const px = parseFloat(getComputedStyle(t).fontSize) * (m ? Math.hypot(m.a, m.b) : 1);
+    const rec = { text: t.textContent, px: +px.toFixed(2), full: t.getAttribute('data-full-text') };
+    texts.push(rec);
+    // the readout is the LARGEST text showing the Value (a tick can print the same digits, e.g. "0.3")
+    const isValue = value !== null && (rec.text === value || rec.full === value || (rec.text.endsWith('...') && value.startsWith(rec.text.slice(0, -3))));
+    if (isValue && (readout === null || rec.px > readout.px)) readout = rec;
+  }
+  return { value, readout, texts, aria: svg ? svg.getAttribute('aria-label') : null, tips };
+}"""
+
+
+def head_rules(case, x):
+    """Rules head must meet on its own, whatever main did."""
+    problems = []
+    style = case['objects']['gaugeStyle']['style']
+    texts = [t['text'] for t in x['texts']]
+    value = x['value'] or ''
+    bad_pct = [t for t in texts if t.endswith('%') and ('Infinity' in t or 'NaN' in t)]
+    if bad_pct:  # percent ticks (the brief's scope); a plain tick overflowing reads "Infinity" on main too
+        problems.append(f'F6c percent tick reads Infinity/NaN: {[t[:20] for t in bad_pct][:2]}')
+    if case['dk'] in ('fraction', 'caption-kg') and style != 'progressRing' and value.endswith('%'):
+        scaled = value.startswith('25')  # 0.25 at a percent that scales reads 25...
+        tops = [t for t in texts if t.endswith('%') and t != value]
+        hundred = any(t.startswith('100') for t in tops)
+        if tops and scaled != hundred:
+            problems.append(f'F1 two units: readout "{value}" with ticks {tops[:1]}..{tops[-1:]}')
+    if case['fk'] == 'units-digits' and case['dk'] == 'three' and case['dp']:
+        if value != '3.00 B0':
+            problems.append(f'F2 Decimal Places rewrote literal text: readout "{value}", expected "3.00 B0"')
+    if case['fk'] == 'quoted-semicolon' and case['dk'] == 'three' and case['dp']:
+        if value != '3.00 kPa; ±0.5':
+            problems.append(f'F2 Decimal Places split a quoted semicolon: readout "{value}", expected "3.00 kPa; ±0.5"')
+    if case['dk'] == 'caption-kg' and style != 'progressRing' and 'kg' in value:
+        if any(t.strip() == 'kg' for t in texts):
+            problems.append(f'F6a caption "kg" repeats the unit the readout prints ("{value}")')
+    r = x['readout']
+    if r is not None and r['px'] < 8 - 0.01:
+        problems.append(f'F6b readout "{r["text"][:20]}" drawn at {r["px"]} px (< 8)')
+    if r is not None and value and r['text'] != value:
+        if not (r['text'].endswith('...') or r['text'].endswith('…')):
+            problems.append('F6b shortened readout has no ellipsis')
+        if not any(i['value'] == value for i in x['tips']) or value not in (x['aria'] or ''):
+            problems.append('F6b shortened readout lost its full text from the tooltip or aria-label')
+    return problems
+
+
+def render_batch(items):
+    by_name = {c['name']: c for c in cases()}
+    bundles = {k: harness.bundle_for(k) for k in ('head', 'main')}
+    out = []
+    with sync_playwright() as runner:
+        browser = harness.launch(runner, real_scrollbars=False)
+        for (kind, name) in items:
+            case = by_name[name]
+            try:
+                context, page, errors, receipts = harness.open_case(browser, bundles[kind], 'quirks', case)
+                x = page.evaluate(EXTRACT_JS)
+                dom = page.evaluate('zgSerialize()')
+                png = page.screenshot()
+                context.close()
+                rec = {'dom': harness.sha(dom.encode()), 'png': harness.sha(png), 'x': x,
+                       'finding': (f'pageerror {errors[:1]}' if errors else f'renderingFailed {receipts["failed"][:1]}' if receipts['failed'] else None)}
+            except Exception as error:
+                rec = {'dom': None, 'png': None, 'x': None, 'finding': f'HARNESS {str(error).splitlines()[0][:200]}'}
+            out.append(((kind, name), rec))
+        browser.close()
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--jobs', type=int, default=2)
+    ap.add_argument('--build', action='store_true')
+    ap.add_argument('--rule', default='', help='mutant runs: exit 1 only on hits of this head rule (e.g. F2), counted in every case')
+    ap.add_argument('--show', default='', help='print head and main readouts/ticks for cases whose name contains this')
+    args = ap.parse_args()
+    jobs = max(1, min(2, args.jobs))  # at most 2 headless Chromium at a time
+    if args.build:
+        harness.build_head()
+    for kind in ('head', 'main'):
+        harness.bundle_for(kind)
+    all_cases = cases()
+    names = [c['name'] for c in all_cases]
+    if args.show:
+        names = [n for n in names if args.show in n]
+        if not names:
+            sys.exit(f'--show {args.show!r} matched no case')
+    by_name = {c['name']: c for c in all_cases}
+    items = [(k, n) for k in ('head', 'main') for n in names]
+    with ProcessPoolExecutor(max_workers=jobs) as pool:
+        res = dict(r for part in pool.map(render_batch, [items[i::jobs] for i in range(jobs)]) for r in part)
+    same, approved, unapproved, rule_fail, findings = 0, {}, [], [], []
+    no_literal_diff = []
+    legacy = []
+    rule_summary = {}
+    for n in names:
+        h, m = res[('head', n)], res[('main', n)]
+        for r, k in ((h, 'head'), (m, 'main')):
+            if r['finding']:
+                findings.append(f'{k} {n}: {r["finding"]}')
+        if h['x'] is None:
+            continue
+        identical = h['dom'] == m['dom'] and h['png'] == m['png']
+        for p in head_rules(by_name[n], h['x']):
+            if identical:  # certified behaviour, byte-identical to main: reported, not this round's to change
+                legacy.append(f'{n}: {p}')
+                continue
+            rule_fail.append(f'{n}: {p}')
+            key = f'{p.split(" ")[0]} {by_name[n]["fk"]}/{by_name[n]["dk"]}'  # noqa: E501
+            rule_summary[key] = rule_summary.get(key, 0) + 1
+        if args.show:
+            for k, r in (('main', m), ('head', h)):
+                ticks = [t['text'][:24] for t in r['x']['texts']] if r['x'] else None
+                rd = r['x']['readout'] if r['x'] else None
+                print(f'SHOW {k} {n}: readout {rd and rd["text"][:40]!r} ({rd and rd["px"]} px); texts {ticks}; aria {r["x"] and (r["x"]["aria"] or "")[:80]!r}')
+        if h['dom'] == m['dom'] and h['png'] == m['png']:
+            same += 1
+            continue
+        cls = approved_class(by_name[n])
+        if by_name[n]['fk'] not in QUOTED and by_name[n]['fk'] not in ('percent-quoted', 'percent-escaped', 'sections'):
+            no_literal_diff.append(n)
+        if cls:
+            approved[cls] = approved.get(cls, 0) + 1
+        else:
+            unapproved.append(n)
+    harness_errors = sum(1 for f in findings if 'HARNESS' in f)
+    print(f'FORMATS head vs main: {same}/{len(names)} identical; {sum(approved.values())} approved {approved}; '
+          f'{len(unapproved)} unapproved; {len(rule_fail)} head-rule failures; {len(legacy)} head-rule hits identical to main (legacy); {len(findings)} findings ({harness_errors} harness errors); '
+          f'formats with no quoted or escaped text differing: {len(no_literal_diff)}')
+    for n in unapproved[:40]:
+        tag = ' (escaped literal: open, owner decision)' if by_name[n]['fk'] == 'percent-escaped' else ''
+        print(f'  UNAPPROVED {n}{tag}')
+    print(f'  head-rule failures by rule and format/data: {dict(sorted(rule_summary.items()))}')
+    leg = {}
+    for p in legacy:
+        name, rule = p.split(': ', 1)
+        k = f'{rule.split(" ")[0]} {by_name[name]["fk"]}/{by_name[name]["dk"]}'
+        leg[k] = leg.get(k, 0) + 1
+    print(f'  legacy head-rule hits (same render on main) by rule and format/data: {dict(sorted(leg.items()))}')
+    for p in rule_fail[:40]:
+        print(f'  HEAD-RULE {p}')
+    for f in findings[:5]:
+        print('  FINDING', f)
+    if args.rule:
+        hits = [p for p in rule_fail + legacy if p.split(': ', 1)[1].startswith(args.rule + ' ')]
+        print(f'FORMATS RULE {args.rule}: {len(hits)} hits in {len(names)} cases')
+        sys.exit(1 if (hits or findings) else 0)
+    sys.exit(1 if (unapproved or rule_fail or findings) else 0)
+
+
+if __name__ == '__main__':
+    main()
