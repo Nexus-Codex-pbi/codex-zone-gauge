@@ -33,7 +33,7 @@ import { makeCornerBrackets, CardSignatureHandle } from "./shared/cardSignature"
 import { applyCardSignature } from "./shared/cardSignatureSettings";
 import { applyBorder } from "./shared/borderSettings";
 import { resolveCodexTheme, neonColorFor, flareHexFor, forcedInk } from "./shared/codexThemeSettings";
-import { GaugeRenderCtx, GaugeZone, fitLabel, fitText } from "./renderers/helpers";
+import { GaugeRenderCtx, GaugeZone, fitLabel, fitText, SEGOE } from "./renderers/helpers";
 import { renderPressureDial, renderSpeedometer, renderTachometer } from "./renderers/dialFamily";
 import { renderProgressRing } from "./renderers/ring";
 import { renderSegmentedMeter } from "./renderers/meter";
@@ -1037,7 +1037,12 @@ export class Visual implements IVisual {
                 if (hcC) {
                     const stateText = this.altGroup.append("text").attr("class", "zone-state")
                         .attr("x", width / 2).attr("y", height - 8).attr("text-anchor", "middle")
-                        .attr("fill", this.hcForeground).style("font-size", "12px").text(zoneLabel);
+                        .attr("fill", this.hcForeground)
+                        // The SVG root sets no font, so without its own family the
+                        // zone word fell back to the browser serif (Times New Roman
+                        // under forced colours, readiness check); every other text
+                        // on the gauge is Segoe UI.
+                        .style("font-family", SEGOE).style("font-size", "12px").text(zoneLabel);
                     fitLabel(stateText, width - 16);
                 }
                 this.previousValue = currentVal;
