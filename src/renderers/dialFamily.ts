@@ -131,15 +131,60 @@ function renderDial(ctx: GaugeRenderCtx, spec: DialSpec, redSpan: { f0: number; 
         g.append("line").attr("x1", m.x1).attr("y1", m.y1).attr("x2", m.x2).attr("y2", m.y2)
             .attr("stroke", hc ? fg : (m.red ? ft.danger : ft.maj)).attr("stroke-width", 2.6).attr("stroke-linecap", "round");
     }
-    for (const n of ticks.nums) {
-        const text = g.append("text").attr("x", n.x).attr("y", n.y)
-            .attr("text-anchor", "middle").attr("dominant-baseline", "central")
-            .attr("fill", hc ? fg : ft.num)
-            .style("font-family", SEGOE).style("font-size", "13px").style("font-weight", "600")
-            .text(n.label);
-        const pitch = Math.min(...cfg.fractions.slice(1).map((f, i) => f - cfg.fractions[i]));
-        fitText(text, Math.max(8, 2 * spec.cfg.rNum * Math.sin(pitch * span * Math.PI / 360) - 3));
+    // Scale labels are THINNED until no two overlap (readiness check: labels
+    // crowded into each other where the chord between two ticks is shorter
+    // than a label is tall, down the sides of the sweep and next to an end
+    // tick that sits close to its neighbour). Every k-th label is kept, the
+    // first and the last always; k grows from 1 until the kept labels, each
+    // fitted to the chord between kept ticks, have no overlapping boxes. The
+    // geometry is in design space and the dial scales uniformly, so the same
+    // k holds at every tile size. A scale whose labels never touched keeps
+    // k = 1 and renders exactly as before. Every major tick mark stays.
+    const labelEls = ticks.nums.map(n => g.append("text").attr("x", n.x).attr("y", n.y)
+        .attr("text-anchor", "middle").attr("dominant-baseline", "central")
+        .attr("fill", hc ? fg : ft.num)
+        .style("font-family", SEGOE).style("font-size", "13px").style("font-weight", "600")
+        .text(n.label));
+    const last = labelEls.length - 1;
+    const keptFor = (k: number): number[] => {
+        const kept: number[] = [];
+        for (let i = 0; i < last; i += k) kept.push(i);
+        // The last label always shows; the kept label before it gives way
+        // when the two would sit closer than one stride.
+        if (kept.length > 1 && last - kept[kept.length - 1] < k) kept.pop();
+        kept.push(last);
+        return kept;
+    };
+    const overlaps = (kept: number[]): boolean => {
+        const boxes = kept.map(i => (labelEls[i].node() as SVGTextElement).getBBox());
+        for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i], b = boxes[j];
+            if (Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 0
+                && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 0) return true;
+        }
+        return false;
+    };
+    // Each stride is tried as is, then with the label just before the last
+    // left out: an end tick close to its neighbour (1500 | 1501) costs that
+    // one label, not every other label on the scale.
+    const candidates: number[][] = [];
+    for (let k = 1; k <= Math.max(1, last); k++) {
+        const base = keptFor(k);
+        candidates.push(base);
+        if (base.length > 2) candidates.push(base.slice(0, -2).concat(base[base.length - 1]));
     }
+    let kept = candidates[0];
+    for (const candidate of candidates) {
+        kept = candidate;
+        const fr = kept.map(i => cfg.fractions[i]);
+        const pitch = fr.length > 1 ? Math.min(...fr.slice(1).map((f, i) => f - fr[i])) : 1;
+        for (const i of kept) {
+            labelEls[i].style("font-size", "13px");
+            fitText(labelEls[i], Math.max(8, 2 * spec.cfg.rNum * Math.sin(pitch * span * Math.PI / 360) - 3));
+        }
+        if (!overlaps(kept)) break;
+    }
+    labelEls.forEach((el, i) => { if (kept.indexOf(i) < 0) el.remove(); });
 
     // Target tick (violet, per board tgt)
     if (ctx.showTarget && ctx.target != null) {
