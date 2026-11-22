@@ -6,6 +6,8 @@
     width: 100%;
     height: 100%;
     overflow: visible;
+    /* A shift-click adds to the selection; it must not select the readout text. */
+    user-select: none;
 }
 
 .zone-gauge-svg:focus-visible {

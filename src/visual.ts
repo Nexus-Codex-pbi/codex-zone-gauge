@@ -271,10 +271,57 @@ export class Visual implements IVisual {
 
     private readonly onContextMenu = (e: MouseEvent): void => {
         if (this.host.hostCapabilities?.allowInteractions !== false) {
-            this.selectionManager.showContextMenu(this.currentSelectionId || {}, { x: e.clientX, y: e.clientY });
+            // On the instrument the menu carries the gauge's data point; on
+            // empty space (background, title) it opens with no data point, as
+            // Power BI's own visuals do.
+            const id = this.onInstrument(e.target) ? this.currentSelectionId : null;
+            this.selectionManager.showContextMenu(id || {}, { x: e.clientX, y: e.clientY });
         }
         e.preventDefault();
     };
+
+    /** True when `target` is one of the instrument's own painted marks (dial,
+     *  arcs, needle, ticks, readout), which is what a click selects. The tile
+     *  background, the title and the empty area around the instrument are not. */
+    private onInstrument(target: EventTarget | null): boolean {
+        const group = this.altGroup?.node();
+        return !!group && target instanceof Node && target !== group && group.contains(target)
+            && this.altGroup.style("display") !== "none";
+    }
+
+    /** Selection as Power BI's own visuals behave (owner rule 2026-11-21): a
+     *  click on the instrument selects its data point, ctrl, cmd or shift adds
+     *  to the selection, and a click on empty space clears it. */
+    private readonly onSvgClick = (e: MouseEvent): void => {
+        if (this.host.hostCapabilities?.allowInteractions === false) return;
+        if (this.currentSelectionId && this.onInstrument(e.target)) {
+            this.selectionManager.select(this.currentSelectionId, e.ctrlKey || e.metaKey || e.shiftKey)
+                .then(ids => this.applySelectionDim(ids as ISelectionId[]));
+            e.stopPropagation();
+            return;
+        }
+        if (this.selectionManager.hasSelection()) {
+            this.selectionManager.clear().then(() => this.applySelectionDim([]));
+            e.stopPropagation();
+        }
+    };
+
+    /** While a selection exists that does not hold this gauge's data point the
+     *  instrument dims, as an unselected mark does in Power BI's own visuals;
+     *  a selected or unselected-with-nothing-selected gauge draws at full
+     *  strength. Opacity only, so no colour is rewritten; high contrast dims
+     *  less so the dimmed gauge stays legible. Runs after every render (a
+     *  fresh mount after a bookmark restore included) and from the host's
+     *  select callback. */
+    private applySelectionDim(ids?: ISelectionId[]): void {
+        const group = this.altGroup?.node();
+        if (!group) return;
+        const selected = ids ?? (this.selectionManager.getSelectionIds() as ISelectionId[]) ?? [];
+        const own = this.currentSelectionId;
+        const on = selected.length === 0 || (!!own && selected.some(id => !!id && own.equals(id)));
+        if (!on) group.style.opacity = this.isHighContrast ? "0.6" : "0.4";
+        else if (group.style.opacity) group.style.removeProperty("opacity");
+    }
 
     private readonly onMouseMove = (e: MouseEvent): void => {
         if (this.currentTooltipItems.length > 0) {
@@ -337,17 +384,14 @@ export class Visual implements IVisual {
         );
 
         // Click-to-filter (1180.2.2.3 Filter Out)
-        this.svg.on("click", (e: MouseEvent) => {
-            if (this.currentSelectionId && this.host.hostCapabilities?.allowInteractions !== false) {
-                this.selectionManager.select(this.currentSelectionId, e.ctrlKey || e.metaKey);
-                e.stopPropagation();
-            }
-        });
+        this.svg.on("click", this.onSvgClick);
+        this.selectionManager.registerOnSelectCallback((ids: ISelectionId[]) => this.applySelectionDim(ids));
         this.svg.on("keydown", (e: KeyboardEvent) => {
             if (this.currentSelectionId && this.host.hostCapabilities?.allowInteractions !== false && (e.key === "Enter" || e.key === " ")) {
                 e.preventDefault();
                 e.stopPropagation();
-                this.selectionManager.select(this.currentSelectionId, e.ctrlKey || e.metaKey);
+                this.selectionManager.select(this.currentSelectionId, e.ctrlKey || e.metaKey || e.shiftKey)
+                    .then(ids => this.applySelectionDim(ids as ISelectionId[]));
             }
             if (this.currentSelectionId && this.host.hostCapabilities?.allowInteractions !== false
                 && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
@@ -983,6 +1027,7 @@ export class Visual implements IVisual {
                 this.currentTooltipItems.push({ displayName: "Zone", value: zoneLabel });
                 this.svg.attr("aria-label", this.currentTooltipItems.map(item => `${item.displayName}: ${item.value}`).join(". "));
 
+                this.applySelectionDim();
                 this.eventService.renderingFinished(options);
                 return;
             }
