@@ -26,7 +26,7 @@ import { VisualFormattingSettingsModel, textAlignFor } from "./settings";
 import { clamp, CODEX_TOKENS } from "./utils";
 
 import { toRgba, compositeOver, surfaceTone, contrastInk, mutedInk } from "./shared/colorHelpers";
-import { formatModelNumber, numericSections } from "./shared/numberFormat";
+import { formatModelNumber, formatModelNumberInUnitsCompact, numericSections } from "./shared/numberFormat";
 import { Theme, accentToken, targetToken } from "./shared/bandEngine";
 import { surfaceTokens } from "./shared/designTokens";
 import { makeCornerBrackets, CardSignatureHandle } from "./shared/cardSignature";
@@ -89,9 +89,9 @@ const TITLE_GAUGE_MIN = 32;
  *  the model put it. Rewriting the string (rather than re-implementing the
  *  formatter with a digit argument) keeps the suite's single reading of a .NET
  *  fraction section in shared/numberFormat, which is not ours to edit. */
-function withFractionDigits(format: string, digits: number): string {
+function withFractionDigits(format: string, digits: number, digit: "0" | "#" = "0"): string {
     const places = Math.max(0, Math.min(15, Math.round(digits) || 0));
-    const fraction = places > 0 ? "." + "0".repeat(places) : "";
+    const fraction = places > 0 ? "." + digit.repeat(places) : "";
     // Sections come from the shared splitter (a quoted or escaped `;` never
     // splits), and only characters OUTSIDE quoted/escaped literal text are
     // placeholders (fix round 3: `0" B0"` with 2 places printed "3 B0.00").
@@ -137,6 +137,27 @@ function literalSpans(section: string): { mask: boolean[]; text: string } {
         }
     }
     return { mask, text };
+}
+
+/** True when the model format is a currency format: the standard C / Currency
+ *  names, or a currency sign (or a `[$…]` locale tag) outside literal text in
+ *  its first section. Decides only whether a tick scale prints 2 decimals. */
+function isCurrencyFormat(format: string): boolean {
+    if (/^\s*(C\d*|Currency)\s*$/i.test(format)) return true;
+    const section = numericSections(format)[0] || "";
+    const literal = literalSpans(section).mask;
+    for (let i = 0; i < section.length; i++) {
+        if (literal[i]) continue;
+        if (/[$¢-¥₠-⃏]/.test(section[i])) return true;
+    }
+    return false;
+}
+
+/** The plain fixed-point format for `digits` decimals ("0", "0.0", "0.00", …),
+ *  no grouping: what `toFixed(digits)` printed, now through the shared formatter. */
+function fixedFormat(digits: number): string {
+    const places = Math.max(0, Math.min(15, Math.round(digits) || 0));
+    return places > 0 ? "0." + "0".repeat(places) : "0";
 }
 
 /** True when the category caption repeats the unit the readout already prints
@@ -761,18 +782,32 @@ export class Visual implements IVisual {
             // twice against two different ticks. Digits are added only when a
             // step finer than 0.1 needs them, so every scale that worked before
             // is formatted character-for-character as it was.
+            // Every tick prints through the shared formatter in the measure's own
+            // model format (owner ruling: every number prints through the shared
+            // formatter), so a currency scale reads "$5K", not "5000". A scale
+            // reaching the thousands takes a display unit the way Power BI's own
+            // gauge axis does (Auto: K, M, B, T from the larger end) and prints as
+            // in-chart text, formatModelNumberInUnitsCompact ("$12.5K"). Below
+            // that the tick prints with formatModelNumber: the digits the step
+            // needs, optional so "0.5" and "1" read as before, and a currency
+            // scale 2 decimals (the visual is choosing them).
+            const tickTop = Math.max(Math.abs(minVal), Math.abs(maxVal));
+            const tickUnit = modelIsPercent || !(tickTop >= 1e3) ? { divisor: 1, suffix: "" }
+                : tickTop >= 1e12 ? { divisor: 1e12, suffix: "T" }
+                : tickTop >= 1e9 ? { divisor: 1e9, suffix: "B" }
+                : tickTop >= 1e6 ? { divisor: 1e6, suffix: "M" }
+                : { divisor: 1e3, suffix: "K" };
+            const modelIsCurrency = !!modelFmt && !modelIsPercent && isCurrencyFormat(modelFmt);
             const fmtScale = (v: number, tickCount: number): string => {
                 const scale = modelIsPercent ? 100 : 1;
-                const step = (tickCount > 1 ? Math.abs(maxVal - minVal) / (tickCount - 1) : Math.abs(maxVal - minVal)) * scale;
-                const unit = Math.pow(10, scaleDigits(step));
-                const shown = Math.round(v * scale * unit) / unit;
-                // A finite reading whose scaled tick overflows (1e307 at a
-                // percent format printed "Infinity%", fix round 3): the shared
-                // formatter shifts the exponent in text instead of multiplying.
-                // Percent only: a plain scale overflowing the same way reads
-                // "Infinity" on certified main too and is not part of this round.
-                if (modelIsPercent && !isFinite(shown) && isFinite(v)) return formatModelNumber(v, "0%", this.host.locale);
-                return modelIsPercent ? `${shown}%` : String(shown);
+                const step = (tickCount > 1 ? Math.abs(maxVal - minVal) / (tickCount - 1) : Math.abs(maxVal - minVal)) * scale / tickUnit.divisor;
+                const digits = scaleDigits(step);
+                const tickFmt = modelIsCurrency && tickUnit.divisor === 1
+                    ? withFractionDigits(modelFmt, 2)
+                    : withFractionDigits(modelFmt || "0", digits, "#");
+                return tickUnit.divisor > 1
+                    ? formatModelNumberInUnitsCompact(v, tickFmt, tickUnit.divisor, tickUnit.suffix, this.host.locale)
+                    : formatModelNumber(v, tickFmt, this.host.locale);
             };
             // GEOMETRY vs READING (NEXUS cycle-15 §1). `currentVal` is clamped
             // because a needle cannot point past the end of its own scale.
@@ -821,11 +856,15 @@ export class Visual implements IVisual {
                 const unitFmt = modelFmt && decIsExplicit
                     ? withFractionDigits(modelFmt, vdec)
                     : modelFmt;
+                // No model format: the plain fixed-point text toFixed printed,
+                // through the shared formatter (owner ruling). Value Format
+                // Percent on a measure that carries no unit appends a percent
+                // sign without scaling, as a quoted literal.
                 const fmtV = (n: number) => vfmt === "percent" && !modelCarriesUnit
-                    ? n.toFixed(vdec) + "%"
-                    : unitFmt ? formatModelNumber(n, unitFmt, this.host.locale) : n.toFixed(vdec);
-                const fmtOther = (n: number, format: string | null) => format
-                    ? formatModelNumber(n, format, this.host.locale) : n.toFixed(vdec);
+                    ? formatModelNumber(n, fixedFormat(vdec) + "\"%\"", this.host.locale)
+                    : formatModelNumber(n, unitFmt || fixedFormat(vdec), this.host.locale);
+                const fmtOther = (n: number, format: string | null) =>
+                    formatModelNumber(n, format || fixedFormat(vdec), this.host.locale);
 
                 const hcC = this.isHighContrast;
                 const dangerClr  = hcC ? this.hcForeground : zonesCfg.zone1Color.value.value;
