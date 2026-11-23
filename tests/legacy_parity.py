@@ -57,7 +57,11 @@ import harness  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SETUPS = {'quirks': ('quirks', False), 'standards': ('standards', True)}  # setup -> (page, real scrollbars)
-ZS1_PLANT_CASE = 'state-too-small__60x40__light'
+# desk13 (coordinator ruling on desk10b): the ZS1 plant's pixel case is retired. Its old case, the 60x40 too-small
+# state, now draws "Enlarge…" (registered change ZS2), so its pixels can no longer equal main's and the unplanted
+# control was flagged. The aria-label check moved to a state case registered in no quirks group (head equals main),
+# judged by the markup-only rule (pixels equal main's AND the DOM equals main's after the accent mask).
+ZS1_PLANT_CASE = 'state-empty__90x60__light'
 # round 6 (coordinator ruling 3): a ZT1-only, non-dial case; the Pressure Dial ZT1 cases also carry ZT5's label change
 ZT1_PLANT_CASE = 'title72__progressRing__90x60__long'
 # round 6: a ZT5 (labels over the needle, "mask": "label-order") case, also ZT3 (one label size)
@@ -351,7 +355,8 @@ def main_titles(jobs, only=''):
 
 
 def run_plants():
-    """Planted controls (fix round 3): an aria-label change the pixels cannot show, in the markup-only ZS1 case
+    """Planted controls (fix round 3): an aria-label change the pixels cannot show, in a case judged by the markup-only
+    ZS1 rule (desk13: an unregistered state case; the 60x40 case is ZS2)
     and in a registered ZT1 title case. Each must be caught as UNEXPLAINED by the very rule the gate applies."""
     reg = json.loads((HERE / 'registered_deltas.json').read_text())
     markup_only = {n for e in reg['groups'] if e.get('kind') == 'markup-only' for n in e['cases']}
@@ -361,7 +366,10 @@ def run_plants():
             for n in e['cases']:
                 titles_reg.setdefault(n, e['name'])
     changed = titles_changed(reg)
-    assert ZS1_PLANT_CASE in markup_only and ZT1_PLANT_CASE in titles_reg, 'plant cases must be registered'
+    quirks_reg = {n for e in reg['groups'] if 'quirks' in e.get('setups', []) and e.get('matrix') != 'titles' for n in e['cases']}
+    assert ZS1_PLANT_CASE not in quirks_reg, 'ZS1 plant: a case registered in no quirks group (head equals main)'
+    assert ZT1_PLANT_CASE in titles_reg, 'plant cases must be registered'
+    markup_only = markup_only | {ZS1_PLANT_CASE}  # judged by the markup-only rule for the plant
     assert titles_reg[ZT1_PLANT_CASE].startswith('ZT1') and ZT1_PLANT_CASE not in changed, 'ZT1 plant: a ZT1-only case'
     # Desktop findings round 3: the ZT5 cases also carry ZT6 (needle length), so the plant runs under that mask
     assert changed.get(ZT5_PLANT_CASE) in ('order', 'needle'), f'ZT5 plant: a label-order case, got {changed.get(ZT5_PLANT_CASE)}'
