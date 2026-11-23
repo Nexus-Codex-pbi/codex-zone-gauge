@@ -43,6 +43,8 @@ MUTANTS=(
   "MR2-compact-1px-larger|src/renderers/helpers.ts|lit:compactPx - fullPx >= COMPACT_GAIN_PX|false|formats F6d fmt-currency__million"
   "MP1-labels-over-needle|src/renderers/dialFamily.ts|lit:        labelsOverNeedle: true, needleInsideLabels: true,|        needleInsideLabels: true,|formats F6f fmt-plain__three__dpmodel__pressureDial__617x335"
   "MP2-zero-tick-no-unit|src/visual.ts|lit:return tickUnit.divisor > 1 && v !== 0|return tickUnit.divisor > 1|formats F6e fmt-currency__huge"
+  # desk5b: the readout's number is the FIRST number; digits inside the quoted words after it are words (F6b at 110x420)
+  "MR3-number-is-the-first-number|src/renderers/helpers.ts|lit:const lastDigit = num ? num[0].length - 1 : -1;|const lastDigit = num ? text.search(/\\d[^\\d]*$/) : -1;|formatsall fmt-quoted-semicolon__three__dpmodel__pressureDial__110x420"
   # Desktop findings round 3 (b2de98d). Gate "needlehit FILTER" runs tests/needle_hit.py --show FILTER.
   "MN1-needle-inside-labels|src/renderers/dialFamily.ts|lit:labelsOverNeedle: true, needleInsideLabels: true,|labelsOverNeedle: true,|needlehit N1__pressureDial__400x300__value-1200000"
   "MH1-instrument-box-hit-target|src/visual.ts|lit:return box.width > 0 && box.height > 0|return false && box.width > 0 && box.height > 0|needlehit H1__pressureDial__400x300"

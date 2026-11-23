@@ -390,8 +390,11 @@ export function fitReadout(sel: any, width: number, height: number, compact: str
         fitText(sel, width, height);
     }
     const text = full;
-    // The number and its display unit: everything up to the last digit, plus a K/M/B/T right after it.
-    const lastDigit = text.search(/\d[^\d]*$/);
+    // The number and its display unit: the FIRST number (sign, currency, digits with their separators and an
+    // exponent), plus a K/M/B/T right after it. Digits inside the quoted words after it ("3.0 kPa; ±0.5",
+    // "12.5 per 100k") are words, not the number (desk5b: they kept the readout under 8 px).
+    const num = /^[^\d]*\d(?:[\d.,  ']*\d)?(?:E[+-]?\d+)?/.exec(text);
+    const lastDigit = num ? num[0].length - 1 : -1;
     const numberEnd = lastDigit < 0 ? 0 : lastDigit + 1 + (/^[KMBT]/.test(text.slice(lastDigit + 1)) ? 1 : 0);
     const fittedSize = sel.style("font-size");
     const perPx = drawnPx(sel) / Math.max(1e-6, parseFloat(fittedSize));

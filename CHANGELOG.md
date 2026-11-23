@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A readout whose format adds words with digits after the number (a quoted "kPa; ±0.5") is drawn at 8 px with the words shortened ("3.00 kPa...") on a narrow card instead of shrinking the whole text below 8 px (110x420 drew "3.00 kPa; ±0.5" at 5.9 px); the full text stays in the tooltip and aria-label.
 - The whole gauge is one click target: a click anywhere on the instrument (dial face, needle, scale, readout) selects it, as Power BI's own gauge does; a click on empty space outside it clears (Desktop build b2de98d selected only from the readout and the painted marks).
 - Pressure Dial: the needle ends inside the ring of scale labels, so no label is ever under it whatever the value (Desktop build b2de98d drew "$1.2M" under the needle at 400x300).
 - Selection behaves as in Power BI's own visuals: a click on the gauge selects it, Ctrl or Shift adds, a click on empty space clears, and a gauge whose data point is not in the selection dims (also after a bookmark restore).
