@@ -21,6 +21,8 @@ and compares the normalised DOM + PNG. A case may differ from main ONLY in one o
   readout-compact-larger  (round 6, coordinator ruling 1) main drew the full readout under 8 px; head draws the
                    display-units compact text ("$1.23M") still under 8 px but at least 1 px larger than main's text,
                    full text in data-full-text, Value / aria-label / tooltip equal to main's
+  accepted         (round 6, coordinator ruling 2) a case the coordinator accepted as rendered, by name, with the
+                   reason in ACCEPTED; its head-rule hits are listed as accepted and do not fail
 
 Any other difference fails as UNAPPROVED -- including escaped literals (`0.0\\%`), which wait on an owner decision
 and are listed as such. Head is also checked on its own (rules apply to every case, whatever main did):
@@ -80,6 +82,22 @@ DATA = {
 MATRIX_DATA = [k for k in DATA if k != 'million']
 READOUT_FORMATS = ('currency', 'default')
 READOUT_SIZES = ((160, 100), (400, 250))
+# (round 6, coordinator ruling 2) renders accepted as they are: case -> (readout text, px, reason); accepted only
+# while head still draws exactly that readout (text, px to 0.01)
+ACCEPTED = {
+    'fmt-empty__huge__dp2__pressureDial__110x420': ('1.00E+307', 7.94,
+        'coordinator ruling 2 (round 6): "1.00E+307" at 7.94 px on the 110x420 card is accepted as is (exponent '
+        'text at Decimal Places 2, 0.06 px short of 8 px; no code change)'),
+}
+
+
+def accepted_ok(name, hx):
+    """(ruling 2) a named accepted case still drawing the readout it was accepted with"""
+    if name not in ACCEPTED or hx is None or not hx.get('readout'):
+        return False
+    text, px, _ = ACCEPTED[name]
+    return hx['readout']['text'] == text and abs(hx['readout']['px'] - px) <= 0.01
+OTHER_STYLES = ['speedometer', 'tachometer', 'progressRing', 'segmentedMeter', 'thermometer']
 
 
 def cases():
@@ -144,14 +162,14 @@ def compact_larger(hx, mx):
             and hr['full'] == hx['value'] and hx['value'] == mx['value'] and hx['aria'] == mx['aria'] and hx['tips'] == mx['tips'])
 
 
-def huge_exponent(case, hx, mx):
+def huge_exponent(case, hx, mx, min_px=8):
     """(ruling 1) no model format, value 1e307: head prints "1.0E+307" (Decimal Places 1) / "1.00E+307" (2) in the
     Value, readout (>= 8 px), aria-label and tooltip; main printed toFixed's "1e+307" """
     if case['fk'] != 'empty' or case['dk'] != 'huge' or hx is None or mx is None:
         return False
     want = '1.00E+307' if case['dp'] else '1.0E+307'
     r = hx.get('readout') or {}
-    return (hx['value'] == want and mx['value'] == '1e+307' and r.get('text') == want and r.get('px', 0) >= 8 - 0.01
+    return (hx['value'] == want and mx['value'] == '1e+307' and r.get('text') == want and r.get('px', 0) >= min_px - 0.01
             and f'Value: {want}' in (hx['aria'] or '') and all(i['value'] == want for i in hx['tips'] if i['displayName'] in ('Value', 'Target')))
 
 
@@ -171,6 +189,8 @@ def approved_class(case, hx=None, mx=None):
         return 'readout-min-size'
     if fk != 'percent-escaped' and compact_larger(hx, mx):
         return 'readout-compact-larger'
+    if accepted_ok(case['name'], hx) and huge_exponent(case, hx, mx, min_px=0):
+        return 'accepted'
     if fk != 'percent-escaped' and ticks_only(hx, mx):  # escaped literals stay open (owner decision)
         return 'ticks-in-model-format'
     return None
@@ -307,7 +327,7 @@ def main():
             if identical or identical_readout:  # certified behaviour (whole render, or the F6b readout itself)
                 legacy.append(f'{n}: {p}')
                 continue
-            if p.startswith('F6b readout ') and compact_larger(h['x'], m['x']):  # ruling 1
+            if accepted_ok(n, h['x']) or (p.startswith('F6b readout ') and compact_larger(h['x'], m['x'])):  # ruling 2 / ruling 1
                 accepted.append(f'{n}: {p}')
                 continue
             rule_fail.append(f'{n}: {p}')
@@ -343,7 +363,7 @@ def main():
         leg[k] = leg.get(k, 0) + 1
     print(f'  legacy head-rule hits (same render on main) by rule and format/data: {dict(sorted(leg.items()))}')
     for p in accepted:
-        print(f'  ACCEPTED {p} (ruling 1: compact text >= 1 px larger than main)')
+        print(f'  ACCEPTED {p} ({ACCEPTED.get(p.split(": ", 1)[0], (0, 0, "ruling 1: compact text >= 1 px larger than main"))[2]})')
     for p in rule_fail[:40]:
         print(f'  HEAD-RULE {p}')
     for f in findings[:5]:
