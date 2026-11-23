@@ -37,6 +37,11 @@ and are listed as such. Head is also checked on its own (rules apply to every ca
   F6e (round 5 fix 4) a zero scale label carries no display unit ("$0", not "$0K"/"$0T")
   F6f (round 5 fix 4) the Pressure Dial draws every shown scale label after the needle (over it)
   An F6b hit whose readout is the compact text drawn at least 1 px larger than main's readout is ruling 1's rule.
+  (desk5b, class b) An F6b hit where main ALSO drew its readout under 8 px and head draws the full Value (the number is
+  never cut: round-5 ruling) at no smaller a size than main's is the certified size: re-expected, listed, not failed
+  (the 1e307 readouts under a model format, 0.2-0.8 px on head and main alike). Where main printed no number at all
+  ("\u221e%" for 1e307 under a percent format) head's full Value is the owner rule (every number through the shared
+  formatter), so the same re-expect applies.
   A head-rule hit in a case whose render is byte-identical to main is certified behaviour: it is listed as legacy
   (with counts) and does not fail this gate; a hit in a case that differs from main fails. An F6b hit whose readout
   main draws with the same text at the same px (to 0.01) is the certified readout too (tail round): legacy.
@@ -99,6 +104,21 @@ def accepted_ok(name, hx):
         return False
     text, px, _ = ACCEPTED[name]
     return hx['readout']['text'] == text and abs(hx['readout']['px'] - px) <= 0.01
+# (desk5b, class c) correct renders registered by name, each shot looked at: 1e307 under '0.00' / '0.0;(0.0);"Nil"' prints
+# the full ungrouped digits (the format has no thousands comma; main grouped them) and the zero tick of the sections
+# format prints its zero section "Nil". Approved only while head's Value is exactly those digits at the case's places.
+REGISTERED = {f'fmt-{fk}__huge__{dp}__pressureDial__{size}': (fk, dp)
+              for fk in ('plain', 'sections') for dp in ('dpmodel', 'dp2') for size in ('617x335', '110x420')}
+
+
+def registered_ok(name, hx):
+    if name not in REGISTERED or hx is None or not hx.get('value'):
+        return False
+    fk, dp = REGISTERED[name]
+    places = 2 if (dp == 'dp2' or fk == 'plain') else 1
+    return hx['value'] == '1' + '0' * 307 + '.' + '0' * places
+
+
 OTHER_STYLES = ['speedometer', 'tachometer', 'progressRing', 'segmentedMeter', 'thermometer']
 
 
@@ -155,6 +175,15 @@ def readout_min_size(hx, mx):
             and hr['full'] == hx['value'] and hx['value'] == mx['value'] and hx['aria'] == mx['aria'] and hx['tips'] == mx['tips'])
 
 
+def certified_size(hx, mx):
+    """(desk5b, class b) main drew its readout under 8 px too; head draws the full Value, uncut (owner/coordinator
+    rule: the number is never cut), at no smaller a size than main's (to 0.01 px)"""
+    hr, mr = (hx or {}).get('readout'), (mx or {}).get('readout')
+    main_wrong = mr is not None and ('\u221e' in mr['text'] or 'Infinity' in mr['text'])  # main printed no number
+    return (hr is not None and mr is not None and (mr['px'] < 8 - 0.01 or main_wrong) and hr['text'] == hx['value']
+            and (main_wrong or hr['px'] >= mr['px'] - 0.01))
+
+
 def compact_larger(hx, mx):
     """(round 6, ruling 1) main's full readout under 8 px; head draws the display-units compact text (a K/M/B/T
     after a digit, full text in data-full-text) at least 1 px larger than main's, still under 8 px"""
@@ -193,6 +222,8 @@ def approved_class(case, hx=None, mx=None):
         return 'readout-compact-larger'
     if accepted_ok(case['name'], hx) and huge_exponent(case, hx, mx, min_px=0):
         return 'accepted'
+    if registered_ok(case['name'], hx):
+        return 'registered-desk5b'
     if fk != 'percent-escaped' and ticks_only(hx, mx):  # escaped literals stay open (owner decision)
         return 'ticks-in-model-format'
     return None
@@ -321,6 +352,7 @@ def main():
     no_literal_diff = []
     legacy = []
     accepted = []
+    reexpected = []
     rule_summary = {}
     for n in names:
         h, m = res[('head', n)], res[('main', n)]
@@ -340,6 +372,9 @@ def main():
                 continue
             if accepted_ok(n, h['x']) or (p.startswith('F6b readout ') and compact_larger(h['x'], m['x'])):  # ruling 2 / ruling 1
                 accepted.append(f'{n}: {p}')
+                continue
+            if p.startswith('F6b readout ') and certified_size(h['x'], m['x']):  # desk5b class b
+                reexpected.append(f'{n}: {p}')
                 continue
             rule_fail.append(f'{n}: {p}')
             key = f'{p.split(" ")[0]} {by_name[n]["fk"]}/{by_name[n]["dk"]}'  # noqa: E501
@@ -361,7 +396,7 @@ def main():
             unapproved.append(n)
     harness_errors = sum(1 for f in findings if 'HARNESS' in f)
     print(f'FORMATS head vs main: {same}/{len(names)} identical; {sum(approved.values())} approved {approved}; '
-          f'{len(unapproved)} unapproved; {len(rule_fail)} head-rule failures; {len(legacy)} head-rule hits identical to main (legacy); {len(accepted)} head-rule hits accepted by ruling; {len(findings)} findings ({harness_errors} harness errors); '
+          f'{len(unapproved)} unapproved; {len(rule_fail)} head-rule failures; {len(legacy)} head-rule hits identical to main (legacy); {len(accepted)} head-rule hits accepted by ruling; {len(reexpected)} F6b hits at the certified size of main (re-expected, desk5b); {len(findings)} findings ({harness_errors} harness errors); '
           f'formats with no quoted or escaped text differing: {len(no_literal_diff)}')
     for n in unapproved[:40]:
         tag = ' (escaped literal: open, owner decision)' if by_name[n]['fk'] == 'percent-escaped' else ''
