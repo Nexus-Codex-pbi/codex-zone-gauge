@@ -41,7 +41,7 @@ MUTANTS=(
   "MX1-exponent-threshold|src/visual.ts|lit:Math.abs(n) >= 1e15 && (!format|Math.abs(n) >= 1e308 && (!format|formatsall fmt-empty__huge"
   "MR1-compact-only-at-8px-else-full|src/renderers/helpers.ts|lit:        sel.text(full).style(\"font-size\", size0);\n        fitText(sel, width, height);\n    }\n    const text = full;|        sel.attr(\"data-full-text\", full);\n        return;\n    }\n    const text = full;|formatsall fmt-currency__huge"
   "MR2-compact-1px-larger|src/renderers/helpers.ts|lit:compactPx - fullPx >= COMPACT_GAIN_PX|false|formats F6d fmt-currency__million"
-  "MP1-labels-over-needle|src/renderers/dialFamily.ts|lit:        labelsOverNeedle: true,\n||formats F6f fmt-plain__three__dpmodel__pressureDial__617x335"
+  "MP1-labels-over-needle|src/renderers/dialFamily.ts|lit:        labelsOverNeedle: true, needleInsideLabels: true,|        needleInsideLabels: true,|formats F6f fmt-plain__three__dpmodel__pressureDial__617x335"
   "MP2-zero-tick-no-unit|src/visual.ts|lit:return tickUnit.divisor > 1 && v !== 0|return tickUnit.divisor > 1|formats F6e fmt-currency__huge"
   # Desktop findings round 3 (b2de98d). Gate "needlehit FILTER" runs tests/needle_hit.py --show FILTER.
   "MN1-needle-inside-labels|src/renderers/dialFamily.ts|lit:labelsOverNeedle: true, needleInsideLabels: true,|labelsOverNeedle: true,|needlehit N1__pressureDial__400x300__value-1200000"

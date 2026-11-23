@@ -155,6 +155,25 @@ def order_mask(dom):
     return '\n'.join(out[:at] + sorted(labels) + out[at:])
 
 
+def needle_mask(dom):
+    """registered-change "mask": "label-order-needle-length" (Desktop findings round 3, ZT6), applied on top of
+    order_mask: the needle -- the first polygon inside the instrument group -- may change its points (its length)
+    and nothing else. Every other attribute of the needle (its transform, i.e. the value it points at, its fill)
+    and every other element must still equal main's."""
+    out, inst, done = [], None, False
+    for line in dom.split('\n'):
+        depth = len(line) - len(line.lstrip(' '))
+        if inst is not None and depth <= inst:
+            inst = None
+        if inst is not None and not done and line.lstrip().startswith('<polygon '):
+            line = re.sub(r' points="[^"]*"', ' points="<needle length>"', line, count=1)
+            done = True
+        if 'class="alt-instrument-group"' in line:
+            inst = depth
+        out.append(line)
+    return '\n'.join(out)
+
+
 INK_PAD = 200
 
 
@@ -226,6 +245,7 @@ def title_batch(items, plant=None):
                 rec = {'dom': harness.sha(dom.encode()), 'png': harness.sha(png),
                        'dom_title': harness.sha(title_mask(dom, case['title']).encode()),
                        'dom_order': harness.sha(order_mask(title_mask(dom, case['title'])).encode()),
+                       'dom_needle': harness.sha(needle_mask(order_mask(title_mask(dom, case['title']))).encode()),
                        'box_outside': any(p.startswith('T1') for p in t['problems']), 'outside': ink[0], 'ink': ink[1],
                        'bottom': t['info'].get('bottom'),
                        'finding': (f'pageerror {errors[:1]}' if errors else f'renderingFailed {receipts["failed"][:1]}' if receipts['failed'] else None)}
@@ -254,14 +274,15 @@ def title_verdict(names, res, registered, changed=None):
     stale = [n for n in registered if n in names and n not in diff]
     changed = changed or {}
     fitted = [n for n in registered if n in names and n not in changed and res[('main', n)]['outside'] is not True]
-    mask_key = {'order': 'dom_order'}  # 'font' (and no mask) = the title mask alone
+    mask_key = {'order': 'dom_order', 'needle': 'dom_needle'}  # 'font' (and no mask) = the title mask alone
     unexplained = [n for n in diff if n in registered and changed.get(n) != 'any'
                    and res[('head', n)][mask_key.get(changed.get(n), 'dom_title')] != res[('main', n)][mask_key.get(changed.get(n), 'dom_title')]]
     return same, diff, unregistered, stale, fitted, unexplained, findings
 
 
-TITLE_MODES = {'label-font-size': 'font', 'label-order': 'order'}  # the title mask covers label font sizes already
-MODE_RANK = {'font': 0, 'order': 1, 'any': 2}
+TITLE_MODES = {'label-font-size': 'font', 'label-order': 'order',  # the title mask covers label font sizes already
+               'label-order-needle-length': 'needle'}
+MODE_RANK = {'font': 0, 'order': 1, 'needle': 2, 'any': 3}
 
 
 def title_mode(entry, prior=None):
@@ -342,7 +363,8 @@ def run_plants():
     changed = titles_changed(reg)
     assert ZS1_PLANT_CASE in markup_only and ZT1_PLANT_CASE in titles_reg, 'plant cases must be registered'
     assert titles_reg[ZT1_PLANT_CASE].startswith('ZT1') and ZT1_PLANT_CASE not in changed, 'ZT1 plant: a ZT1-only case'
-    assert changed.get(ZT5_PLANT_CASE) == 'order', f'ZT5 plant: a label-order case, got {changed.get(ZT5_PLANT_CASE)}'
+    # Desktop findings round 3: the ZT5 cases also carry ZT6 (needle length), so the plant runs under that mask
+    assert changed.get(ZT5_PLANT_CASE) in ('order', 'needle'), f'ZT5 plant: a label-order case, got {changed.get(ZT5_PLANT_CASE)}'
     lines, caught = [], 0
     for planted in (False, True):
         plant = (ZS1_PLANT_CASE, ARIA_PLANT_JS) if planted else None
