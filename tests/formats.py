@@ -18,6 +18,9 @@ and compares the normalised DOM + PNG. A case may differ from main ONLY in one o
   ticks-in-model-format  (tail round, owner ruling) the scale labels print through the model format (shared
                    formatter; Auto K/M/B/T from the thousands): approved ONLY when the readout (text and px), the
                    aria-label and every tooltip item equal main's, so nothing but the tick text changed
+  readout-compact-larger  (round 6, coordinator ruling 1) main drew the full readout under 8 px; head draws the
+                   display-units compact text ("$1.23M") still under 8 px but at least 1 px larger than main's text,
+                   full text in data-full-text, Value / aria-label / tooltip equal to main's
 
 Any other difference fails as UNAPPROVED -- including escaped literals (`0.0\\%`), which wait on an owner decision
 and are listed as such. Head is also checked on its own (rules apply to every case, whatever main did):
@@ -28,6 +31,8 @@ and are listed as such. Head is also checked on its own (rules apply to every ca
   F6a a category caption equal to the unit text the readout prints is shown once
   F6b the readout is drawn at >= 8 px, or shortened with an ellipsis and its full text in the tooltip and aria-label
   F6c no percent tick label reads Infinity% / NaN% (a plain tick that overflows reads "Infinity" on main too: open)
+  F6d (round 6, ruling 1's example) $1,234,567.00 under $#,##0.00 on the 160x100 card draws the compact "$1.23M"
+  An F6b hit whose readout is the compact text drawn at least 1 px larger than main's readout is ruling 1's rule.
   A head-rule hit in a case whose render is byte-identical to main is certified behaviour: it is listed as legacy
   (with counts) and does not fail this gate; a hit in a case that differs from main fails. An F6b hit whose readout
   main draws with the same text at the same px (to 0.01) is the certified readout too (tail round): legacy.
@@ -69,14 +74,18 @@ DATA = {
     'zero': [{'category': 'North', 'value': 0, 'target': 0.5, 'minimum': 0, 'maximum': 1}],
     'negative': [{'category': 'North', 'value': -0.25, 'target': 0.25, 'minimum': -1, 'maximum': 1}],
     'huge': [{'category': 'North', 'value': 1e307, 'target': 1e307, 'minimum': 0, 'maximum': 2e307}],
+    'million': [{'category': 'North', 'value': 1234567, 'target': 1500000, 'minimum': 0, 'maximum': 2000000}],
 }
-OTHER_STYLES = ['speedometer', 'tachometer', 'progressRing', 'segmentedMeter', 'thermometer']
+# (round 6) the million row runs only in the readout cases below, not across the whole matrix
+MATRIX_DATA = [k for k in DATA if k != 'million']
+READOUT_FORMATS = ('currency', 'default')
+READOUT_SIZES = ((160, 100), (400, 250))
 
 
 def cases():
     out = []
     for fk, fmt in FORMATS.items():
-        for dk in DATA:
+        for dk in MATRIX_DATA:
             for dp in (False, True):
                 for (w, h) in ((617, 335), (110, 420)):
                     objects = harness.deep_merge(harness.style_objects('pressureDial'), harness.title_objects(False))
@@ -88,6 +97,11 @@ def cases():
             out.append(_case(f'fmt-{fk}__fraction__dpmodel__{style}__335x211', (335, 211), fk, 'fraction', False, objects))
             objects = harness.deep_merge(harness.style_objects(style), harness.title_objects(False))
             out.append(_case(f'fmt-{fk}__caption-kg__dpmodel__{style}__335x211', (335, 211), fk, 'caption-kg', False, objects))
+    for fk in READOUT_FORMATS:  # (round 6) ruling 1: the compact readout where it draws >= 1 px larger
+        for (w, h) in READOUT_SIZES:
+            objects = harness.deep_merge(harness.style_objects('pressureDial'), harness.title_objects(True))
+            objects = harness.deep_merge(objects, {'valueArc': {'arcStyle': 'overlay'}, 'valueDisplay': {'showLabel': False, 'matchNeedleColor': True}})
+            out.append(_case(f'fmt-{fk}__million__dpmodel__pressureDial__{w}x{h}', (w, h), fk, 'million', False, objects))
     names = [c['name'] for c in out]
     assert len(names) == len(set(names)), 'duplicate format case names'
     return out
@@ -121,6 +135,15 @@ def readout_min_size(hx, mx):
             and hr['full'] == hx['value'] and hx['value'] == mx['value'] and hx['aria'] == mx['aria'] and hx['tips'] == mx['tips'])
 
 
+def compact_larger(hx, mx):
+    """(round 6, ruling 1) main's full readout under 8 px; head draws the display-units compact text (a K/M/B/T
+    after a digit, full text in data-full-text) at least 1 px larger than main's, still under 8 px"""
+    hr, mr = (hx or {}).get('readout'), (mx or {}).get('readout')
+    return (hr is not None and mr is not None and mr['px'] < 8 - 0.01 and hr['px'] < 8 - 0.01
+            and hr['px'] - mr['px'] >= 1 - 0.01 and re.search(r'\d[KMBT]', hr['text']) is not None
+            and hr['full'] == hx['value'] and hx['value'] == mx['value'] and hx['aria'] == mx['aria'] and hx['tips'] == mx['tips'])
+
+
 def huge_exponent(case, hx, mx):
     """(ruling 1) no model format, value 1e307: head prints "1.0E+307" (Decimal Places 1) / "1.00E+307" (2) in the
     Value, readout (>= 8 px), aria-label and tooltip; main printed toFixed's "1e+307" """
@@ -146,6 +169,8 @@ def approved_class(case, hx=None, mx=None):
         return 'zero-section'
     if fk != 'percent-escaped' and readout_min_size(hx, mx):
         return 'readout-min-size'
+    if fk != 'percent-escaped' and compact_larger(hx, mx):
+        return 'readout-compact-larger'
     if fk != 'percent-escaped' and ticks_only(hx, mx):  # escaped literals stay open (owner decision)
         return 'ticks-in-model-format'
     return None
@@ -198,6 +223,10 @@ def head_rules(case, x):
     if case['dk'] == 'caption-kg' and style != 'progressRing' and 'kg' in value:
         if any(t.strip() == 'kg' for t in texts):
             problems.append(f'F6a caption "kg" repeats the unit the readout prints ("{value}")')
+    if case['dk'] == 'million' and case['fk'] == 'currency' and tuple(case['size']) == (160, 100):
+        r0 = x['readout'] or {}
+        if r0.get('text') != '$1.23M':
+            problems.append(f'F6d readout "{r0.get("text")}" ({r0.get("px")} px), expected the compact "$1.23M" (ruling 1 example)')
     r = x['readout']
     if r is not None and r['px'] < 8 - 0.01:
         problems.append(f'F6b readout "{r["text"][:20]}" drawn at {r["px"]} px (< 8)')
@@ -260,6 +289,7 @@ def main():
     same, approved, unapproved, rule_fail, findings = 0, {}, [], [], []
     no_literal_diff = []
     legacy = []
+    accepted = []
     rule_summary = {}
     for n in names:
         h, m = res[('head', n)], res[('main', n)]
@@ -276,6 +306,9 @@ def main():
                 identical_readout = False
             if identical or identical_readout:  # certified behaviour (whole render, or the F6b readout itself)
                 legacy.append(f'{n}: {p}')
+                continue
+            if p.startswith('F6b readout ') and compact_larger(h['x'], m['x']):  # ruling 1
+                accepted.append(f'{n}: {p}')
                 continue
             rule_fail.append(f'{n}: {p}')
             key = f'{p.split(" ")[0]} {by_name[n]["fk"]}/{by_name[n]["dk"]}'  # noqa: E501
@@ -297,7 +330,7 @@ def main():
             unapproved.append(n)
     harness_errors = sum(1 for f in findings if 'HARNESS' in f)
     print(f'FORMATS head vs main: {same}/{len(names)} identical; {sum(approved.values())} approved {approved}; '
-          f'{len(unapproved)} unapproved; {len(rule_fail)} head-rule failures; {len(legacy)} head-rule hits identical to main (legacy); {len(findings)} findings ({harness_errors} harness errors); '
+          f'{len(unapproved)} unapproved; {len(rule_fail)} head-rule failures; {len(legacy)} head-rule hits identical to main (legacy); {len(accepted)} head-rule hits accepted by ruling; {len(findings)} findings ({harness_errors} harness errors); '
           f'formats with no quoted or escaped text differing: {len(no_literal_diff)}')
     for n in unapproved[:40]:
         tag = ' (escaped literal: open, owner decision)' if by_name[n]['fk'] == 'percent-escaped' else ''
@@ -309,6 +342,8 @@ def main():
         k = f'{rule.split(" ")[0]} {by_name[name]["fk"]}/{by_name[name]["dk"]}'
         leg[k] = leg.get(k, 0) + 1
     print(f'  legacy head-rule hits (same render on main) by rule and format/data: {dict(sorted(leg.items()))}')
+    for p in accepted:
+        print(f'  ACCEPTED {p} (ruling 1: compact text >= 1 px larger than main)')
     for p in rule_fail[:40]:
         print(f'  HEAD-RULE {p}')
     for f in findings[:5]:

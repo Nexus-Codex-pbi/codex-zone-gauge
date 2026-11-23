@@ -343,6 +343,12 @@ export function fitLabel(sel: any, width: number): void {
 /** Smallest size (CSS px on the report) a readout is drawn at. */
 export const READOUT_MIN_PX = 8;
 
+/** Under READOUT_MIN_PX the compact readout replaces the full text only where
+ *  it draws at least this many CSS px larger ("$1.23M" at 6.21 px for
+ *  "$1,234,567.00" at 3.45 px on a 160x100 card; "$12.5K" at 6.21 px stays
+ *  "$12,500" at 6.04 px). */
+const COMPACT_GAIN_PX = 1;
+
 /** CSS px a text draws at: its font size times the scale of the fit transform. */
 function drawnPx(sel: any): number {
     const node = sel.node() as SVGTextElement;
@@ -352,8 +358,9 @@ function drawnPx(sel: any): number {
 
 /** Fit the value readout to its box. When the full readout would draw under
  *  READOUT_MIN_PX it draws the display-units-Auto compact text instead
- *  ("$1.23M" for "$1,234,567.00"), but only where that reaches READOUT_MIN_PX;
- *  otherwise the full text is kept. When the full text cannot reach
+ *  ("$1.23M" for "$1,234,567.00"), but only where that reaches READOUT_MIN_PX
+ *  or draws at least COMPACT_GAIN_PX larger than the full text; otherwise the
+ *  full text is kept. When the full text cannot reach
  *  READOUT_MIN_PX and carries words after its number (a long quoted
  *  unit, which display units do not shorten), it is drawn at READOUT_MIN_PX and
  *  shortened with an ellipsis inside those words ("0.25 kilo..."). The number
@@ -365,17 +372,20 @@ export function fitReadout(sel: any, width: number, height: number, compact: str
     const full = sel.text();
     const size0 = sel.style("font-size");
     fitText(sel, width, height);
-    if (drawnPx(sel) >= READOUT_MIN_PX) return;
+    const fullPx = drawnPx(sel);
+    if (fullPx >= READOUT_MIN_PX) return;
     if (compact && compact !== full) {
         sel.text(compact).style("font-size", size0);
         fitText(sel, width, height);
-        if (drawnPx(sel) >= READOUT_MIN_PX) {
+        const compactPx = drawnPx(sel);
+        if (compactPx >= READOUT_MIN_PX || compactPx - fullPx >= COMPACT_GAIN_PX) {
             sel.attr("data-full-text", full);
             return;
         }
-        // The compact text is used only where it reaches READOUT_MIN_PX
-        // (coordinator ruling): otherwise the readout keeps the full text,
-        // fitted exactly as before the compact step was tried.
+        // The compact text is used only where it reaches READOUT_MIN_PX or
+        // draws at least COMPACT_GAIN_PX larger than the full text (coordinator
+        // rulings): otherwise the readout keeps the full text, fitted exactly
+        // as before the compact step was tried.
         sel.text(full).style("font-size", size0);
         fitText(sel, width, height);
     }
