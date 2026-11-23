@@ -11,6 +11,10 @@ and compares the normalised DOM + PNG. A case may differ from main ONLY in one o
   readout-min-size (readout round, coordinator ruling) main drew the readout under 8 px; head draws it at >= 8 px
                    (display units Auto compact text, else shortened with an ellipsis at 8 px), full text in
                    data-full-text, Value / aria-label / tooltip equal to main's
+  huge-exponent    (ruling 1, round 4) no model format: a value from 1e15 up prints exponent notation at Decimal
+                   Places ("1.0E+307", "1.00E+307" at 2 places) where main's toFixed printed "1e+307"; approved ONLY
+                   when the Value, the readout text (drawn at >= 8 px), the aria-label and every tooltip item carry
+                   that text and main's Value is toFixed's exponent text
   ticks-in-model-format  (tail round, owner ruling) the scale labels print through the model format (shared
                    formatter; Auto K/M/B/T from the thousands): approved ONLY when the readout (text and px), the
                    aria-label and every tooltip item equal main's, so nothing but the tick text changed
@@ -117,8 +121,21 @@ def readout_min_size(hx, mx):
             and hr['full'] == hx['value'] and hx['value'] == mx['value'] and hx['aria'] == mx['aria'] and hx['tips'] == mx['tips'])
 
 
+def huge_exponent(case, hx, mx):
+    """(ruling 1) no model format, value 1e307: head prints "1.0E+307" (Decimal Places 1) / "1.00E+307" (2) in the
+    Value, readout (>= 8 px), aria-label and tooltip; main printed toFixed's "1e+307" """
+    if case['fk'] != 'empty' or case['dk'] != 'huge' or hx is None or mx is None:
+        return False
+    want = '1.00E+307' if case['dp'] else '1.0E+307'
+    r = hx.get('readout') or {}
+    return (hx['value'] == want and mx['value'] == '1e+307' and r.get('text') == want and r.get('px', 0) >= 8 - 0.01
+            and f'Value: {want}' in (hx['aria'] or '') and all(i['value'] == want for i in hx['tips'] if i['displayName'] in ('Value', 'Target')))
+
+
 def approved_class(case, hx=None, mx=None):
     fk, dk = case['fk'], case['dk']
+    if huge_exponent(case, hx, mx):
+        return 'huge-exponent'
     if fk in QUOTED:
         return 'quoted-text'
     if fk == 'percent-quoted':

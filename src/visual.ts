@@ -160,6 +160,19 @@ function fixedFormat(digits: number): string {
     return places > 0 ? "0." + "0".repeat(places) : "0";
 }
 
+/** True for a value the visual prints in exponent notation when it chooses the
+ *  format itself (no model format, or General): from 1e15 up, fixed-point
+ *  digits past the 15th are invented zeros (coordinator ruling, registered
+ *  change; main's toFixed printed "1e+307"). */
+function needsExponent(n: number, format: string | null | undefined): boolean {
+    return Number.isFinite(n) && Math.abs(n) >= 1e15 && (!format || /^\s*General\s*$/i.test(format));
+}
+
+/** The exponent format at `digits` decimals ("0.0E+0" for 1: 1e307 prints "1.0E+307"). */
+function exponentFormat(digits: number): string {
+    return fixedFormat(digits) + "E+0";
+}
+
 /** True when the category caption repeats the unit the readout already prints
  *  from the model format's literal text (`0.0" kg"` under category "kg", fix
  *  round 3): the card then shows "kg" once, in the readout. Any other caption,
@@ -798,8 +811,14 @@ export class Visual implements IVisual {
                 : tickTop >= 1e6 ? { divisor: 1e6, suffix: "M" }
                 : { divisor: 1e3, suffix: "K" };
             const modelIsCurrency = !!modelFmt && !modelIsPercent && isCurrencyFormat(modelFmt);
+            // A scale the visual formats itself (no model format, or General)
+            // that still reaches 1e15 after its display unit prints exponent
+            // notation with no unit ("2E+306", as main's toFixed printed
+            // "2e+306"), not 300 invented digits (ruling 1, round 4).
+            const tickExponent = needsExponent(tickTop / tickUnit.divisor, modelFmt);
             const fmtScale = (v: number, tickCount: number): string => {
                 const scale = modelIsPercent ? 100 : 1;
+                if (tickExponent) return formatModelNumber(v, v === 0 ? "0" : "0.#E+0", this.host.locale);
                 const step = (tickCount > 1 ? Math.abs(maxVal - minVal) / (tickCount - 1) : Math.abs(maxVal - minVal)) * scale / tickUnit.divisor;
                 const digits = scaleDigits(step);
                 const tickFmt = modelIsCurrency && tickUnit.divisor === 1
@@ -860,9 +879,14 @@ export class Visual implements IVisual {
                 // through the shared formatter (owner ruling). Value Format
                 // Percent on a measure that carries no unit appends a percent
                 // sign without scaling, as a quoted literal.
+                // From 1e15 up a format the visual chooses (no model format, or
+                // General) prints exponent notation at Decimal Places
+                // ("1.0E+307"), in the Value, tooltip, aria-label and readout.
                 const fmtV = (n: number) => vfmt === "percent" && !modelCarriesUnit
-                    ? formatModelNumber(n, fixedFormat(vdec) + "\"%\"", this.host.locale)
-                    : formatModelNumber(n, unitFmt || fixedFormat(vdec), this.host.locale);
+                    ? formatModelNumber(n, (needsExponent(n, null) ? exponentFormat(vdec) : fixedFormat(vdec)) + "\"%\"", this.host.locale)
+                    : needsExponent(n, modelFmt)
+                        ? formatModelNumber(n, exponentFormat(vdec), this.host.locale)
+                        : formatModelNumber(n, unitFmt || fixedFormat(vdec), this.host.locale);
                 // The readout's fallback when the full text would draw under
                 // 8 px (coordinator ruling, registered change): display units
                 // Auto (K, M, B, T by the reading's size) as in-chart text,
@@ -871,7 +895,7 @@ export class Visual implements IVisual {
                 const fmtVCompact = (n: number): string => {
                     const abs = Math.abs(n);
                     const pct = vfmt === "percent" && !modelCarriesUnit;
-                    const unit = modelIsPercent || pct || !(abs >= 1e3) ? null
+                    const unit = modelIsPercent || pct || !(abs >= 1e3) || needsExponent(n, modelFmt) ? null
                         : abs >= 1e12 ? { divisor: 1e12, suffix: "T" }
                         : abs >= 1e9 ? { divisor: 1e9, suffix: "B" }
                         : abs >= 1e6 ? { divisor: 1e6, suffix: "M" }
@@ -881,7 +905,7 @@ export class Visual implements IVisual {
                         : fmtV(n);
                 };
                 const fmtOther = (n: number, format: string | null) =>
-                    formatModelNumber(n, format || fixedFormat(vdec), this.host.locale);
+                    formatModelNumber(n, needsExponent(n, format) ? exponentFormat(vdec) : format || fixedFormat(vdec), this.host.locale);
 
                 const hcC = this.isHighContrast;
                 const dangerClr  = hcC ? this.hcForeground : zonesCfg.zone1Color.value.value;
