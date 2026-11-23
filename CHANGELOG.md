@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The whole gauge is one click target: a click anywhere on the instrument (dial face, needle, scale, readout) selects it, as Power BI's own gauge does; a click on empty space outside it clears (Desktop build b2de98d selected only from the readout and the painted marks).
 - Pressure Dial: the needle ends inside the ring of scale labels, so no label is ever under it whatever the value (Desktop build b2de98d drew "$1.2M" under the needle at 400x300).
 - Selection behaves as in Power BI's own visuals: a click on the gauge selects it, Ctrl or Shift adds, a click on empty space clears, and a gauge whose data point is not in the selection dims (also after a bookmark restore).
 - Dial scale labels (Pressure Dial, Speedometer, Tachometer) no longer overlap: where two would visibly overlap (by more than about 1 px), labels are thinned and the first and last always show.

@@ -333,19 +333,26 @@ export class Visual implements IVisual {
             // On the instrument the menu carries the gauge's data point; on
             // empty space (background, title) it opens with no data point, as
             // Power BI's own visuals do.
-            const id = this.onInstrument(e.target) ? this.currentSelectionId : null;
+            const id = this.onInstrument(e) ? this.currentSelectionId : null;
             this.selectionManager.showContextMenu(id || {}, { x: e.clientX, y: e.clientY });
         }
         e.preventDefault();
     };
 
-    /** True when `target` is one of the instrument's own painted marks (dial,
-     *  arcs, needle, ticks, readout), which is what a click selects. The tile
-     *  background, the title and the empty area around the instrument are not. */
-    private onInstrument(target: EventTarget | null): boolean {
+    /** True when the event lands on the instrument: one of its own painted
+     *  marks, or anywhere inside the box the instrument draws in (dial face,
+     *  needle, scale, readout), so the whole gauge is one hit target as Power
+     *  BI's own gauge is (owner's Desktop report on b2de98d: a click on the dial
+     *  or next to the thin needle did nothing; only the readout selected). The
+     *  tile background, the title and the empty area around that box are not. */
+    private onInstrument(e: MouseEvent): boolean {
         const group = this.altGroup?.node();
-        return !!group && target instanceof Node && target !== group && group.contains(target)
-            && this.altGroup.style("display") !== "none";
+        if (!group || this.altGroup.style("display") === "none") return false;
+        const target = e.target;
+        if (target instanceof Node && target !== group && group.contains(target)) return true;
+        const box = group.getBoundingClientRect();
+        return box.width > 0 && box.height > 0
+            && e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
     }
 
     /** Selection as Power BI's own visuals behave (owner rule 2026-11-21): a
@@ -353,7 +360,7 @@ export class Visual implements IVisual {
      *  to the selection, and a click on empty space clears it. */
     private readonly onSvgClick = (e: MouseEvent): void => {
         if (this.host.hostCapabilities?.allowInteractions === false) return;
-        if (this.currentSelectionId && this.onInstrument(e.target)) {
+        if (this.currentSelectionId && this.onInstrument(e)) {
             this.selectionManager.select(this.currentSelectionId, e.ctrlKey || e.metaKey || e.shiftKey)
                 .then(ids => this.applySelectionDim(ids as ISelectionId[]));
             e.stopPropagation();

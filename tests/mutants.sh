@@ -45,6 +45,7 @@ MUTANTS=(
   "MP2-zero-tick-no-unit|src/visual.ts|lit:return tickUnit.divisor > 1 && v !== 0|return tickUnit.divisor > 1|formats F6e fmt-currency__huge"
   # Desktop findings round 3 (b2de98d). Gate "needlehit FILTER" runs tests/needle_hit.py --show FILTER.
   "MN1-needle-inside-labels|src/renderers/dialFamily.ts|lit:labelsOverNeedle: true, needleInsideLabels: true,|labelsOverNeedle: true,|needlehit N1__pressureDial__400x300__value-1200000"
+  "MH1-instrument-box-hit-target|src/visual.ts|lit:return box.width > 0 && box.height > 0|return false && box.width > 0 && box.height > 0|needlehit H1__pressureDial__400x300"
   "MF3b-ink-descent-not-font-descent|src/visual.ts|lit:metrics.actualBoundingBoxDescent;|metrics.fontBoundingBoxDescent;|parity title53__pressureDial__126x60__W,title72__speedometer__120x80__long"
 )
 
