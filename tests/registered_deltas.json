@@ -709,6 +709,19 @@
     "title96__pressureDial__90x60__long",
     "title96__pressureDial__90x60__short"
    ]
+  },
+  {
+   "name": "ZS2-below-the-floor-says-enlarge",
+   "setups": [
+    "quirks",
+    "standards"
+   ],
+   "kind": "registered-change",
+   "reason": "desk10b (owner's Desktop report on f661325: a 110-wide card in Desktop was completely blank). Below the 80x60 floor the card draws the muted \"Enlarge…\" message (accessible name \"Enlarge the visual to see the gauge\") where main drew nothing and named the SVG \"Visual too small\". tests/needle_hit.py B1, mutant MB1.",
+   "cases": [
+    "state-too-small__60x40__light",
+    "state-too-small__79x200__light"
+   ]
   }
  ]
 }

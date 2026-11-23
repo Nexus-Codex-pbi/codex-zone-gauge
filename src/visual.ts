@@ -659,13 +659,16 @@ export class Visual implements IVisual {
                 muted: false,
             });
             if (width < 80 || height < 60) {
+                // Below the gauge's floor the card is never blank (owner's
+                // Desktop report on f661325: a 110-wide card in Desktop drew
+                // nothing at all, no gauge, readout or corner brackets): it
+                // says "Enlarge…", with the full sentence as its accessible name.
                 this.titleEl.style("display", "none");
                 this.altGroup.style("display", "none").selectAll("*").remove();
-                this.gaugeGroup.style("display", "none");
+                this.gaugeGroup.style("display", null);
                 this.currentTooltipItems = [];
-                this.currentSelectionId = null;
-                this.svg.attr("aria-label", "Visual too small").attr("tabindex", null)
-                    .attr("role", "img").style("cursor", "default");
+                this.renderEmpty(width, height, "Visual_NoRoom", 11);
+                this.svg.attr("aria-label", this.localizationManager.getDisplayName("Visual_NoRoom_Aria"));
                 this.cornerSignature.elements.forEach(element => { element.style.display = "none"; });
                 this.eventService.renderingFinished(options);
                 return;
@@ -1338,7 +1341,7 @@ export class Visual implements IVisual {
      *  to show: the default "drop a measure here" prompt, or a specific reason
      *  the gauge cannot be drawn (an unusable Minimum/Maximum pair). The reason
      *  is shown rather than an invented axis (NEXUS cycle-15 §1). */
-    private renderEmpty(width: number, height: number, messageKey = "Visual_EmptyText"): void {
+    private renderEmpty(width: number, height: number, messageKey = "Visual_EmptyText", fontPx = 14): void {
         this.titleEl.style("display", "none");
         this.borderPath.style("display", "none");
         this.zone1Path.style("display", "none");
@@ -1369,7 +1372,7 @@ export class Visual implements IVisual {
             .attr("y", 0)
             .attr("text-anchor", "middle")
             .attr("dominant-baseline", "middle")
-            .style("font-size", "14px")
+            .style("font-size", fontPx + "px")
             .style("fill", this.isHighContrast ? this.hcForeground
                 : mutedInk(contrastInk(this.surface, "#000000", "#ffffff"), this.surface))
             .text(this.localizationManager.getDisplayName(messageKey))

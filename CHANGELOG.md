@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A card smaller than the gauge's floor (80x60 px of visual area) says "Enlarge…" (accessible name "Enlarge the visual to see the gauge") instead of drawing nothing (Desktop build f661325 left a 110-wide card completely blank, with no gauge, readout or corner brackets).
 - Pressure Dial: the needle is as long as it can be while it stays at least 2 px clear of every scale label at every value, measured on the needle's own shape across the whole sweep (Desktop build f661325 drew it 47.8 px long at 400x300 with 4.45 px to spare, "slightly stubby"; it is now 50.0 px; on the smallest cards, where it came within 1.31 px of a label at 160x100, it is slightly shorter).
 - A readout whose format adds words with digits after the number (a quoted "kPa; ±0.5") is drawn at 8 px with the words shortened ("3.00 kPa...") on a narrow card instead of shrinking the whole text below 8 px (110x420 drew "3.00 kPa; ±0.5" at 5.9 px); the full text stays in the tooltip and aria-label.
 - The whole gauge is one click target: a click anywhere on the instrument (dial face, needle, scale, readout) selects it, as Power BI's own gauge does; a click on empty space outside it clears (Desktop build b2de98d selected only from the readout and the painted marks).

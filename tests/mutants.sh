@@ -51,6 +51,7 @@ MUTANTS=(
   # desk10b (owner's Desktop report on f661325)
   "MN2-needle-gap-not-stubby|src/renderers/dialFamily.ts|lit:export const NEEDLE_LABEL_GAP_PX = 2.25;|export const NEEDLE_LABEL_GAP_PX = 6;|needlehit N2__pressureDial__400x300"
   "MN3-needle-gap-at-least-2px|src/renderers/dialFamily.ts|lit:export const NEEDLE_LABEL_GAP_PX = 2.25;|export const NEEDLE_LABEL_GAP_PX = 1;|needlehit N2__pressureDial__400x300"
+  "MB1-enlarge-not-blank|src/visual.ts|lit:this.renderEmpty(width, height, \"Visual_NoRoom\", 11);|this.gaugeGroup.style(\"display\", \"none\");|needlehit B1__pressureDial__75x200"
   "MF3b-ink-descent-not-font-descent|src/visual.ts|lit:metrics.actualBoundingBoxDescent;|metrics.fontBoundingBoxDescent;|parity title53__pressureDial__126x60__W,title72__speedometer__120x80__long"
 )
 

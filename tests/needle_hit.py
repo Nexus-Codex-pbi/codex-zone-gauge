@@ -13,6 +13,9 @@
       (0.1 degree steps; the start angle is checked against the render at value $0) and its screen distance to every
       shown label's box is measured. Passes when the least clearance is >= 2.0 px AND (the needle is at its full
       86 design px OR the least clearance is <= 3.0 px, i.e. not stubby).
+  B1  (desk10b, owner's Desktop report on f661325: "at 110 wide the card is completely blank") the card is never
+      blank: at every width 60..140 (step 5) x height 40..200 (step 20) with the owner's format 0.00 "kPa; ±0.5",
+      value 3 of 5, Pressure Dial with the sample's title, at least one text is painted inside the card at >= 8 px.
 
   ZG_OUT=<scratch> python3 tests/needle_hit.py [--build] [--bundle PATH] [--shots DIR] [--show SUBSTR]
 Prints "NEEDLE_HIT: P/N pass, F fail, E harness errors" and exits 1 unless F == 0 and E == 0.
@@ -41,6 +44,19 @@ def case(name, size, style, value, theme='light', kind='N1'):
             'extra': {'rows': rows(value), 'formats': {r: CURRENCY for r in ('value', 'minimum', 'maximum')}}}
 
 
+KPA = '0.00 "kPa; \u00b10.5"'  # the owner's measure format
+
+
+def blank_case(w, h):
+    objects = harness.deep_merge(harness.style_objects('pressureDial'),
+                                 {'titleSettings': {'showTitle': True, 'titleText': 'PRESSURE GAUGE', 'titleAlign': 'center'},
+                                  'valueDisplay': {'showLabel': False, 'matchNeedleColor': True}})
+    return {'name': f'B1__pressureDial__{w}x{h}__kpa', 'size': (w, h), 'theme': 'light', 'data': 'realistic',
+            'objects': objects, 'kind': 'B1',
+            'extra': {'rows': [{'category': 'Engineering', 'value': 3, 'maximum': 5}],
+                      'formats': {r: KPA for r in ('value', 'target', 'comparison', 'minimum', 'maximum')}}}
+
+
 def cases():
     out = []
     for (w, h) in ((400, 300), (760, 400), (400, 250), (160, 100)):
@@ -48,6 +64,9 @@ def cases():
             out.append(case(f'N1__pressureDial__{w}x{h}__value-{v}', (w, h), 'pressureDial', v))
     for (w, h) in ((400, 300), (760, 400), (400, 250), (160, 100), (110, 200), (120, 200)):
         out.append(case(f'N2__pressureDial__{w}x{h}__clearance', (w, h), 'pressureDial', 0, kind='N2'))
+    for w in range(60, 141, 5):
+        for h in range(40, 201, 20):
+            out.append(blank_case(w, h))
     out.append(case('H1__pressureDial__400x300__owner', (400, 300), 'pressureDial', OWNER, kind='H1'))
     for style in harness.STYLES:
         out.append(case(f'H1s__{style}__400x300__owner', (400, 300), style, OWNER, kind='H1s'))
@@ -133,7 +152,23 @@ CLEAR_JS = r"""() => {
 }"""
 
 
+TEXT_JS = r"""([w, h]) => {
+  const shown = el => { for (let e = el; e && e !== document.body; e = e.parentElement) {
+      const s = getComputedStyle(e); if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false; } return true; };
+  return [...document.querySelectorAll('svg text')].filter(t => t.textContent.trim() && shown(t)).map(t => {
+    const r = t.getBoundingClientRect(), px = parseFloat(getComputedStyle(t).fontSize) * (t.getScreenCTM() ? Math.hypot(t.getScreenCTM().a, t.getScreenCTM().b) : 1);
+    return {t: t.textContent, px, inside: r.width > 0 && r.left >= -0.5 && r.top >= -0.5 && r.right <= w + 0.5 && r.bottom <= h + 0.5};
+  });
+}"""
+
+
 def run(page, c):
+    if c['kind'] == 'B1':
+        texts = page.evaluate(TEXT_JS, list(c['size']))
+        good = [t for t in texts if t['inside'] and t['px'] >= 8 - 0.01]
+        aria = page.evaluate("() => document.querySelector('svg.zone-gauge-svg').getAttribute('aria-label')")
+        return bool(good), (f'{len(good)} texts >= 8 px inside, e.g. "{good[0]["t"]}" {good[0]["px"]:.1f} px; aria "{aria}"'
+                            if good else f'BLANK: no text >= 8 px inside the card ({texts[:3]}); aria "{aria}"')
     if c['kind'] == 'N2':
         r = page.evaluate(CLEAR_JS)
         if 'error' in r:
