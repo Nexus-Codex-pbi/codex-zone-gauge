@@ -31,3 +31,8 @@ The `main` reference is built automatically from a `git archive` of `main` (cach
 | `bash tests/mutants.sh` | One mutant per fix line in a git-archive copy of HEAD; every mutant must be killed (by the named gate: scrollbars.py, `formats.py --rule <F*>`, or `legacy_parity.py --titles --cases`), with no harness errors. `ZG_MUTANTS=MF` runs only the fix round 3 mutants; `ZG_JOBS=1` runs every gate on one Chromium. Round 6 adds MX1 (exponent threshold), MR1/MR2 (compact readout: 8 px, or 1 px larger), MP1/MP2 (Pressure Dial labels over the needle, $0 tick), gate `formatsall FILTER` (any formats.py failure in those cases) and formats rules F6d (ruling 1's $1.23M example), F6e (no display unit on a zero label), F6f (Pressure Dial labels after the needle) |
 
 All runners use at most 2 headless Chromium (`--jobs` is capped at 2). Remove `tests/__pycache__` after a run.
+
+## Coordinator rulings, round desk5b (2026-11-24)
+
+* The shorter Pressure Dial needle (e725e15: it ends inside the scale labels' ring) is accepted; it goes to the owner's Desktop pass and he may veto it.
+* (Recorded for the suite) Now vs Then: review rule (c) retired for the Dumbbell; review sequence step 1 re-expected to a one-line title (owner rule).
