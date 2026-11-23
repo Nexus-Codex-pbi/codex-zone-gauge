@@ -7,7 +7,7 @@
 
 import {
     GaugeRenderCtx, canvasTokens, arcPath, polar, clearGroup, fitTransform,
-    fraction, applyFont, TNUM, SEGOE, activeZoneColor, fitText, fitLabel,
+    fraction, applyFont, TNUM, SEGOE, activeZoneColor, fitLabel, fitReadout,
     markGlow, headlineGlow,
 } from "./helpers";
 
@@ -63,7 +63,7 @@ export function renderSegmentedMeter(ctx: GaugeRenderCtx): void {
             .style("filter", headlineGlow(ctx, valueInk))
             .text(ctx.valueText);
         applyFont(vt, ctx.valueFont, 30, "700");
-        fitText(vt, 180, 36);
+        fitReadout(vt, 180, 36, ctx.valueTextCompact);
         if (ctx.unitText && ctx.showUnit) {
             const ut = g.append("text").attr("x", CX).attr("y", 140).attr("text-anchor", "middle")
                 .attr("fill", hc ? fg : (ctx.unitColor || t.unit))

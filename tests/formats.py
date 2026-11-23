@@ -8,6 +8,9 @@ and compares the normalised DOM + PNG. A case may differ from main ONLY in one o
   quoted-percent   a quoted/escaped-free literal percent `0.0"%"` prints as text and scales nothing
   huge-percent     a finite reading whose percentage overflowed binary64 (main printed "∞%" / "Infinity%")
   zero-section     a text-only zero section (`0.0;(0.0);"Nil"` at 0) prints its text
+  readout-min-size (readout round, coordinator ruling) main drew the readout under 8 px; head draws it at >= 8 px
+                   (display units Auto compact text, else shortened with an ellipsis at 8 px), full text in
+                   data-full-text, Value / aria-label / tooltip equal to main's
   ticks-in-model-format  (tail round, owner ruling) the scale labels print through the model format (shared
                    formatter; Auto K/M/B/T from the thousands): approved ONLY when the readout (text and px), the
                    aria-label and every tooltip item equal main's, so nothing but the tick text changed
@@ -30,6 +33,7 @@ Prints "FORMATS head vs main: N/M identical; A approved (by class); U unapproved
 and exits 1 on any unapproved difference, head-rule failure, render finding or harness error.
 """
 import argparse
+import re
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -105,6 +109,14 @@ def ticks_only(hx, mx):
             and hx['aria'] == mx['aria'] and hx['tips'] == mx['tips'])
 
 
+def readout_min_size(hx, mx):
+    """(readout round, coordinator ruling) main drew the readout under 8 px; head draws it at >= 8 px, compact or
+    shortened, with the full text in data-full-text; the Value, aria-label and every tooltip item equal main's"""
+    hr, mr = (hx or {}).get('readout'), (mx or {}).get('readout')
+    return (hr is not None and mr is not None and mr['px'] < 8 - 0.01 and hr['px'] >= 8 - 0.01
+            and hr['full'] == hx['value'] and hx['value'] == mx['value'] and hx['aria'] == mx['aria'] and hx['tips'] == mx['tips'])
+
+
 def approved_class(case, hx=None, mx=None):
     fk, dk = case['fk'], case['dk']
     if fk in QUOTED:
@@ -115,6 +127,8 @@ def approved_class(case, hx=None, mx=None):
         return 'huge-percent'
     if fk == 'sections' and dk == 'zero':
         return 'zero-section'
+    if fk != 'percent-escaped' and readout_min_size(hx, mx):
+        return 'readout-min-size'
     if fk != 'percent-escaped' and ticks_only(hx, mx):  # escaped literals stay open (owner decision)
         return 'ticks-in-model-format'
     return None
@@ -171,7 +185,10 @@ def head_rules(case, x):
     if r is not None and r['px'] < 8 - 0.01:
         problems.append(f'F6b readout "{r["text"][:20]}" drawn at {r["px"]} px (< 8)')
     if r is not None and value and r['text'] != value:
-        if not (r['text'].endswith('...') or r['text'].endswith('…')):
+        # (readout round) the full readout under 8 px draws in display units Auto ("$1.23M"): no ellipsis, the
+        # full text in data-full-text, a K/M/B/T unit after a digit
+        compact = r['full'] == value and re.search(r'\d[KMBT]', r['text']) is not None
+        if not (r['text'].endswith('...') or r['text'].endswith('…') or compact):
             problems.append('F6b shortened readout has no ellipsis')
         if not any(i['value'] == value for i in x['tips']) or value not in (x['aria'] or ''):
             problems.append('F6b shortened readout lost its full text from the tooltip or aria-label')

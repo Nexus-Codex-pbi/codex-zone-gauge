@@ -74,6 +74,10 @@ export interface GaugeRenderCtx {
     decimalPlaces: number;
     comparison: number | null;
     valueText: string;           // formatted by the visual's existing formatter
+    /** The readout in display units Auto through formatModelNumberInUnitsCompact
+     *  ("$1.23M"): what the readout draws when valueText would draw under
+     *  READOUT_MIN_PX. The tooltip and the aria-label keep valueText. */
+    valueTextCompact: string;
     /** A SCALE label. `tickCount` is how many major ticks the instrument draws
      *  across the whole domain, which is what fixes the step — and the step is
      *  what fixes the precision. Renderers used to do `Math.round(v * 10) / 10`
@@ -334,6 +338,67 @@ export function fitLabel(sel: any, width: number): void {
     }
     sel.text(full.slice(0, low) + "...");
     fitText(sel, width);
+}
+
+/** Smallest size (CSS px on the report) a readout is drawn at. */
+export const READOUT_MIN_PX = 8;
+
+/** CSS px a text draws at: its font size times the scale of the fit transform. */
+function drawnPx(sel: any): number {
+    const node = sel.node() as SVGTextElement;
+    const m = node.getCTM();
+    return parseFloat(sel.style("font-size")) * (m ? Math.hypot(m.a, m.b) : 1);
+}
+
+/** Fit the value readout to its box. When the full readout would draw under
+ *  READOUT_MIN_PX it draws the display-units-Auto compact text instead
+ *  ("$1.23M" for "$1,234,567.00"). When that still would not reach
+ *  READOUT_MIN_PX and the text carries words after its number (a long quoted
+ *  unit, which display units do not shorten), it is drawn at READOUT_MIN_PX and
+ *  shortened with an ellipsis inside those words ("0.25 kilo..."). The number
+ *  itself, with its K/M/B/T, is never cut: a readout whose number alone cannot
+ *  reach READOUT_MIN_PX keeps the fitted text, as before. The full text stays
+ *  in data-full-text and in the visual's tooltip and aria-label. A readout that
+ *  reaches READOUT_MIN_PX is fitted exactly as before. */
+export function fitReadout(sel: any, width: number, height: number, compact: string): void {
+    const full = sel.text();
+    const size0 = sel.style("font-size");
+    fitText(sel, width, height);
+    if (drawnPx(sel) >= READOUT_MIN_PX) return;
+    const text = compact && compact !== full ? compact : full;
+    if (text !== full) {
+        sel.text(text).style("font-size", size0);
+        fitText(sel, width, height);
+        if (drawnPx(sel) >= READOUT_MIN_PX) {
+            sel.attr("data-full-text", full);
+            return;
+        }
+    }
+    // The number and its display unit: everything up to the last digit, plus a K/M/B/T right after it.
+    const lastDigit = text.search(/\d[^\d]*$/);
+    const numberEnd = lastDigit < 0 ? 0 : lastDigit + 1 + (/^[KMBT]/.test(text.slice(lastDigit + 1)) ? 1 : 0);
+    const fittedSize = sel.style("font-size");
+    const perPx = drawnPx(sel) / Math.max(1e-6, parseFloat(fittedSize));
+    const node = sel.node() as SVGTextElement;
+    sel.style("font-size", `${READOUT_MIN_PX / Math.max(1e-6, perPx)}px`);
+    const fits = (n: number): boolean => {
+        sel.text(text.slice(0, n) + "...");
+        return node.getComputedTextLength() <= width;
+    };
+    sel.text(text);
+    const heightBound = node.getComputedTextLength() <= width;  // the box's height, not its width, held it under 8 px
+    if (heightBound || lastDigit < 0 || numberEnd >= text.length || !fits(numberEnd)) {
+        sel.text(text).style("font-size", fittedSize);  // the number cannot be shown whole at 8 px: as fitted
+        if (text !== full) sel.attr("data-full-text", full);
+        return;
+    }
+    let low = numberEnd, high = text.length - 1;
+    while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (fits(mid)) low = mid;
+        else high = mid - 1;
+    }
+    sel.text(text.slice(0, low).replace(/\s+$/, "") + "...").attr("data-full-text", full);
 }
 
 export function fraction(ctx: GaugeRenderCtx, v: number): number {

@@ -7,7 +7,7 @@ import {
     GaugeRenderCtx, galleryTokens, canvasTokens, dialTicks, arcPath, faceArcPath,
     needlePoints, needleTransform, polar, clearGroup, fitTransform,
     fraction, dangerSpans, zoneSpans, activeZoneColor, stateVsTarget, ensureGradients,
-    domeFill, hubFill, needleFill, applyFont, TNUM, DialCfg, SEGOE, scaleTicks, fitText, fitLabel,
+    domeFill, hubFill, needleFill, applyFont, TNUM, DialCfg, SEGOE, scaleTicks, fitText, fitLabel, fitReadout,
     markGlow, headlineGlow,
 } from "./helpers";
 
@@ -275,7 +275,7 @@ function renderDial(ctx: GaugeRenderCtx, spec: DialSpec, redSpan: { f0: number; 
             .style("filter", headlineGlow(ctx, valueInk))
             .text(ctx.valueText);
         applyFont(vt, ctx.valueFont, spec.valueSize, "700");
-        fitText(vt, spec.face ? 86 : 110, 34);
+        fitReadout(vt, spec.face ? 86 : 110, 34, ctx.valueTextCompact);
         if (ctx.unitText && ctx.showUnit) {
             const ut = g.append("text").attr("x", cx).attr("y", spec.unitY).attr("text-anchor", "middle")
                 .attr("fill", hc ? fg : (ctx.unitColor || t.unit))

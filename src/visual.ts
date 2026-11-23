@@ -863,6 +863,23 @@ export class Visual implements IVisual {
                 const fmtV = (n: number) => vfmt === "percent" && !modelCarriesUnit
                     ? formatModelNumber(n, fixedFormat(vdec) + "\"%\"", this.host.locale)
                     : formatModelNumber(n, unitFmt || fixedFormat(vdec), this.host.locale);
+                // The readout's fallback when the full text would draw under
+                // 8 px (coordinator ruling, registered change): display units
+                // Auto (K, M, B, T by the reading's size) as in-chart text,
+                // formatModelNumberInUnitsCompact ("$1.23M"). The tooltip and
+                // aria-label keep fmtV.
+                const fmtVCompact = (n: number): string => {
+                    const abs = Math.abs(n);
+                    const pct = vfmt === "percent" && !modelCarriesUnit;
+                    const unit = modelIsPercent || pct || !(abs >= 1e3) ? null
+                        : abs >= 1e12 ? { divisor: 1e12, suffix: "T" }
+                        : abs >= 1e9 ? { divisor: 1e9, suffix: "B" }
+                        : abs >= 1e6 ? { divisor: 1e6, suffix: "M" }
+                        : { divisor: 1e3, suffix: "K" };
+                    return unit
+                        ? formatModelNumberInUnitsCompact(n, unitFmt || fixedFormat(vdec), unit.divisor, unit.suffix, this.host.locale)
+                        : fmtV(n);
+                };
                 const fmtOther = (n: number, format: string | null) =>
                     formatModelNumber(n, format || fixedFormat(vdec), this.host.locale);
 
@@ -974,6 +991,7 @@ export class Visual implements IVisual {
                     decimalPlaces: Math.max(0, Math.min(15, Math.round(vdec) || 0)),
                     comparison: cCfg.showComparison.value ? parsed.comparison : null,
                     valueText: fmtV(rawVal),
+                    valueTextCompact: fmtVCompact(rawVal),
                     scaleText: fmtScale,
                     unitText: captionPrintedByReadout(parsed.categoryLabel, modelFmt, fmtV(rawVal),
                         !!valueCfg.showValue.value && styleKey !== "progressRing") ? "" : (parsed.categoryLabel || ""),

@@ -7,7 +7,7 @@
 
 import {
     GaugeRenderCtx, canvasTokens, clearGroup, fitTransform, fraction,
-    ensureGradients, thermFill, applyFont, TNUM, SEGOE, activeZoneColor, fitText, fitLabel,
+    ensureGradients, thermFill, applyFont, TNUM, SEGOE, activeZoneColor, fitText, fitLabel, fitReadout,
     markGlow, headlineGlow,
 } from "./helpers";
 import { contrastInk } from "../shared/colorHelpers";
@@ -82,7 +82,7 @@ export function renderThermometer(ctx: GaugeRenderCtx): void {
             .style("filter", headlineGlow(ctx, valueInk))
             .text(ctx.valueText);
         applyFont(vt, ctx.valueFont, 30, "700");
-        fitText(vt, 78, 34);
+        fitReadout(vt, 78, 34, ctx.valueTextCompact);
         if (ctx.unitText && ctx.showUnit) {
             const ut = g.append("text").attr("x", 150).attr("y", 124).attr("text-anchor", "start")
                 .attr("fill", hc ? fg : (ctx.unitColor || t.unit))
