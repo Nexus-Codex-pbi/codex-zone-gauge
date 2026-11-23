@@ -35,7 +35,10 @@ the newest production-GUID package in dist/ -- in two page setups, and compares 
       case whose ink fitted on main fails as FITTED-ON-MAIN, one that no longer differs as STALE, one where more
       changed as UNEXPLAINED.
   python3 tests/legacy_parity.py --plant
-      planted controls for the rules above (aria-label in ZS1 and ZT1, a registration whose ink fitted on main).
+      planted controls for the rules above (aria-label in ZS1, ZT1 and ZT5, a registration whose ink fitted on main).
+      With "mask": "label-order" (round 6, ZT5) a titles registered-change may differ only in where the scale labels
+      sit in the draw order: the DOM after the title mask with the label elements taken out, sorted and put back
+      must equal main's.
 Prints "PARITY <setup> <a> vs <b>: N/M identical; R registered; U unregistered; S stale; X unexplained; F findings"
 and exits 1 on any unregistered or unexplained difference, a stale registration (a registered case that no longer
 differs), a render finding, or a main-vs-dist difference.
@@ -55,7 +58,10 @@ import harness  # noqa: E402
 HERE = Path(__file__).resolve().parent
 SETUPS = {'quirks': ('quirks', False), 'standards': ('standards', True)}  # setup -> (page, real scrollbars)
 ZS1_PLANT_CASE = 'state-too-small__60x40__light'
-ZT1_PLANT_CASE = 'title72__pressureDial__90x60__long'
+# round 6 (coordinator ruling 3): a ZT1-only, non-dial case; the Pressure Dial ZT1 cases also carry ZT5's label change
+ZT1_PLANT_CASE = 'title72__progressRing__90x60__long'
+# round 6: a ZT5 (labels over the needle, "mask": "label-order") case, also ZT3 (one label size)
+ZT5_PLANT_CASE = 'title144__pressureDial__110x420__long'
 FITTED_PLANT_CASE = 'title72__speedometer__120x80__long'  # review 2: main's ellipsis ink at x=12-63, y=65-75
 # planted control (fix round 3): an accessible-name change the pixels cannot show
 ARIA_PLANT_JS = "() => document.querySelector('svg.zone-gauge-svg').setAttribute('aria-label', 'Incorrect status')"
@@ -114,6 +120,39 @@ def title_mask(dom, title):
         line = line.replace(f'aria-label="Title: {title}. ', 'aria-label="')
         out.append(line)
     return '\n'.join(out)
+
+
+def order_mask(dom):
+    """registered-change "mask": "label-order" (round 6, ZT5), applied on top of title_mask: inside the instrument
+    group, the scale-label elements (text with dominant-baseline="central", with their text nodes) are taken out
+    and put back, sorted, right after the group's opening line. Only where the labels sit in the draw order
+    (and their order among themselves) is masked; every attribute and text of every element, and the order of
+    everything else, must still equal main's."""
+    out, labels, inst, block, at = [], [], None, None, None
+    for line in dom.split('\n'):
+        depth = len(line) - len(line.lstrip(' '))
+        if block is not None:
+            if depth > block[0] and line.strip():
+                block[1].append(line)
+                continue
+            labels.append('\n'.join(block[1]))
+            block = None
+        if inst is not None and depth <= inst:
+            inst = None
+        if inst is not None and '<text dominant-baseline="central"' in line:
+            block = (depth, [line])
+            continue
+        if 'class="alt-instrument-group"' in line:
+            inst = depth
+            out.append(line)
+            at = len(out)
+            continue
+        out.append(line)
+    if block is not None:
+        labels.append('\n'.join(block[1]))
+    if at is None:
+        return '\n'.join(out)
+    return '\n'.join(out[:at] + sorted(labels) + out[at:])
 
 
 INK_PAD = 200
@@ -186,6 +225,7 @@ def title_batch(items, plant=None):
                 context.close()
                 rec = {'dom': harness.sha(dom.encode()), 'png': harness.sha(png),
                        'dom_title': harness.sha(title_mask(dom, case['title']).encode()),
+                       'dom_order': harness.sha(order_mask(title_mask(dom, case['title'])).encode()),
                        'box_outside': any(p.startswith('T1') for p in t['problems']), 'outside': ink[0], 'ink': ink[1],
                        'bottom': t['info'].get('bottom'),
                        'finding': (f'pageerror {errors[:1]}' if errors else f'renderingFailed {receipts["failed"][:1]}' if receipts['failed'] else None)}
@@ -214,9 +254,29 @@ def title_verdict(names, res, registered, changed=None):
     stale = [n for n in registered if n in names and n not in diff]
     changed = changed or {}
     fitted = [n for n in registered if n in names and n not in changed and res[('main', n)]['outside'] is not True]
+    mask_key = {'order': 'dom_order'}  # 'font' (and no mask) = the title mask alone
     unexplained = [n for n in diff if n in registered and changed.get(n) != 'any'
-                   and res[('head', n)]['dom_title'] != res[('main', n)]['dom_title']]
+                   and res[('head', n)][mask_key.get(changed.get(n), 'dom_title')] != res[('main', n)][mask_key.get(changed.get(n), 'dom_title')]]
     return same, diff, unregistered, stale, fitted, unexplained, findings
+
+
+TITLE_MODES = {'label-font-size': 'font', 'label-order': 'order'}  # the title mask covers label font sizes already
+MODE_RANK = {'font': 0, 'order': 1, 'any': 2}
+
+
+def title_mode(entry, prior=None):
+    """a title-matrix registered-change's mode; a case in several groups takes the loosest (any > order > font)"""
+    mode = TITLE_MODES.get(entry.get('mask'), 'any')
+    return mode if prior is None or MODE_RANK[mode] >= MODE_RANK[prior] else prior
+
+
+def titles_changed(reg):
+    changed = {}
+    for entry in reg['groups']:
+        if entry.get('matrix') == 'titles' and entry.get('kind') == 'registered-change':
+            for name in entry['cases']:
+                changed[name] = title_mode(entry, changed.get(name))
+    return changed
 
 
 def main_titles(jobs, only=''):
@@ -230,7 +290,7 @@ def main_titles(jobs, only=''):
             for name in entry['cases']:
                 registered.setdefault(name, entry['name'])
                 if entry.get('kind') == 'registered-change':
-                    changed[name] = 'font' if entry.get('mask') == 'label-font-size' else 'any'
+                    changed[name] = title_mode(entry, changed.get(name))
     cases = [c['name'] for c in harness.title_cases()]
     unknown = [n for n in registered if n not in cases]
     if only:  # mutant runs: a subset; registrations outside it are not judged
@@ -274,8 +334,15 @@ def run_plants():
     and in a registered ZT1 title case. Each must be caught as UNEXPLAINED by the very rule the gate applies."""
     reg = json.loads((HERE / 'registered_deltas.json').read_text())
     markup_only = {n for e in reg['groups'] if e.get('kind') == 'markup-only' for n in e['cases']}
-    titles_reg = {n: e['name'] for e in reg['groups'] if e.get('matrix') == 'titles' for n in e['cases']}
+    titles_reg = {}
+    for e in reg['groups']:
+        if e.get('matrix') == 'titles':
+            for n in e['cases']:
+                titles_reg.setdefault(n, e['name'])
+    changed = titles_changed(reg)
     assert ZS1_PLANT_CASE in markup_only and ZT1_PLANT_CASE in titles_reg, 'plant cases must be registered'
+    assert titles_reg[ZT1_PLANT_CASE].startswith('ZT1') and ZT1_PLANT_CASE not in changed, 'ZT1 plant: a ZT1-only case'
+    assert changed.get(ZT5_PLANT_CASE) == 'order', f'ZT5 plant: a label-order case, got {changed.get(ZT5_PLANT_CASE)}'
     lines, caught = [], 0
     for planted in (False, True):
         plant = (ZS1_PLANT_CASE, ARIA_PLANT_JS) if planted else None
@@ -289,12 +356,22 @@ def run_plants():
             caught += 1
         plant = (ZT1_PLANT_CASE, ARIA_PLANT_JS) if planted else None
         res = dict(title_batch([(k, ZT1_PLANT_CASE) for k in ('head', 'main')], plant))
-        verdict = title_verdict([ZT1_PLANT_CASE], res, titles_reg)
+        verdict = title_verdict([ZT1_PLANT_CASE], res, titles_reg, changed)
         bad = verdict[5]
         lines.append(f'PLANT zt1-aria-label{"" if planted else " (control, unplanted)"}: '
                      f'{"CAUGHT" if bad else "not flagged"} {bad}; registered, differs, main ink outside '
                      f'{res[("main", ZT1_PLANT_CASE)]["outside"]} (all the pre-round-3 title rule checked)')
         if planted == bool(bad):
+            caught += 1
+        # round 6: an aria-label change in a ZT5 Pressure Dial title render (labels over the needle, label-order mask)
+        plant = (ZT5_PLANT_CASE, ARIA_PLANT_JS) if planted else None
+        res = dict(title_batch([(k, ZT5_PLANT_CASE) for k in ('head', 'main')], plant))
+        verdict = title_verdict([ZT5_PLANT_CASE], res, titles_reg, changed)
+        bad = verdict[5]
+        lines.append(f'PLANT zt5-aria-label{"" if planted else " (control, unplanted)"}: '
+                     f'{"CAUGHT" if bad else "not flagged"} {bad}; registered ({changed[ZT5_PLANT_CASE]} mask), differs from main: '
+                     f'{ZT5_PLANT_CASE in verdict[1]}, unregistered {verdict[2]}')
+        if planted == bool(bad) and not verdict[2]:
             caught += 1
     # a registration whose title ink fitted on main must fail as FITTED-ON-MAIN (review 2: 7 of 80 did); the
     # control is a registered case whose ink really leaves the card
@@ -307,8 +384,8 @@ def run_plants():
     lines.append(f'PLANT fitted-on-main control ({ZT1_PLANT_CASE}, main ink {res[("main", ZT1_PLANT_CASE)]["ink"]}): '
                  f'{"not flagged" if ok_control else "FLAGGED"}')
     print('\n'.join(lines))
-    print(f'PARITY PLANTS: {caught}/6 as expected (3 plants caught, 3 unplanted controls clean)')
-    return 0 if caught == 6 else 1
+    print(f'PARITY PLANTS: {caught}/8 as expected (4 plants caught, 4 unplanted controls clean)')
+    return 0 if caught == 8 else 1
 
 
 def cases_unexplained(res, names, allowed, markup_only, changed=None):

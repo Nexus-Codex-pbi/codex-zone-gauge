@@ -555,7 +555,7 @@
    ],
    "matrix": "titles",
    "kind": "registered-change",
-   "reason": "Fix round 5 fix 4 (coordinator ruling, certified bug in 1.1.0.34): the Pressure Dial draws its scale labels over the needle (the label elements are raised above the needle and hub in the DOM, so the label the needle points at stays readable) and a zero scale label prints without a display unit ($0, not $0K). The label elements move in the DOM and the pixels under the needle change. In the main matrix the 23 ZD1 Pressure Dial cases (label font-size mask) and the 2 value-only cases moved (legacy_parity at the fix 4 working tree: 23 unexplained + 2 unregistered in quirks). Standards must equal head's own quirks render. In the title matrix every Pressure Dial render moves its label elements (legacy_parity --titles --cases pressureDial: 67/69 unexplained under the ZT1/ZT3 mask), so that mask cannot hold for this gauge; registered without a mask (any change).",
+   "reason": "Fix round 5 fix 4 (coordinator ruling, certified bug in 1.1.0.34): the Pressure Dial draws its scale labels over the needle (the label elements are raised above the needle and hub in the DOM, so the label the needle points at stays readable) and a zero scale label prints without a display unit ($0, not $0K). The label elements move in the DOM and the pixels under the needle change. In the main matrix the 23 ZD1 Pressure Dial cases (label font-size mask) and the 2 value-only cases moved (legacy_parity at the fix 4 working tree: 23 unexplained + 2 unregistered in quirks). Standards must equal head's own quirks render. In the title matrix every Pressure Dial render moves its label elements (legacy_parity --titles --cases pressureDial: 67/69 unexplained under the ZT1/ZT3 mask), so that mask cannot hold for this gauge; registered without a mask (any change). Round 6 (coordinator ruling 3): \"mask\": \"label-order\" -- only where the scale labels sit in the draw order may differ (the DOM after the title mask, label elements taken out, sorted and put back, must equal main), so an accessible-name or other markup change in a Pressure Dial title render fails as UNEXPLAINED. A case also in ZT4 (labels thinned, no mask) keeps that looser rule.",
    "cases": [
     "title144__pressureDial__110x420__long",
     "title144__pressureDial__110x420__short",
@@ -626,7 +626,8 @@
     "title96__pressureDial__617x335__short",
     "title96__pressureDial__90x60__long",
     "title96__pressureDial__90x60__short"
-   ]
+   ],
+   "mask": "label-order"
   }
  ]
 }
