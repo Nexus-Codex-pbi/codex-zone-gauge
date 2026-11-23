@@ -8,6 +8,9 @@ and compares the normalised DOM + PNG. A case may differ from main ONLY in one o
   quoted-percent   a quoted/escaped-free literal percent `0.0"%"` prints as text and scales nothing
   huge-percent     a finite reading whose percentage overflowed binary64 (main printed "∞%" / "Infinity%")
   zero-section     a text-only zero section (`0.0;(0.0);"Nil"` at 0) prints its text
+  ticks-in-model-format  (tail round, owner ruling) the scale labels print through the model format (shared
+                   formatter; Auto K/M/B/T from the thousands): approved ONLY when the readout (text and px), the
+                   aria-label and every tooltip item equal main's, so nothing but the tick text changed
 
 Any other difference fails as UNAPPROVED -- including escaped literals (`0.0\\%`), which wait on an owner decision
 and are listed as such. Head is also checked on its own (rules apply to every case, whatever main did):
@@ -19,7 +22,8 @@ and are listed as such. Head is also checked on its own (rules apply to every ca
   F6b the readout is drawn at >= 8 px, or shortened with an ellipsis and its full text in the tooltip and aria-label
   F6c no percent tick label reads Infinity% / NaN% (a plain tick that overflows reads "Infinity" on main too: open)
   A head-rule hit in a case whose render is byte-identical to main is certified behaviour: it is listed as legacy
-  (with counts) and does not fail this gate; a hit in a case that differs from main fails.
+  (with counts) and does not fail this gate; a hit in a case that differs from main fails. An F6b hit whose readout
+  main draws with the same text at the same px (to 0.01) is the certified readout too (tail round): legacy.
 
   python3 tests/formats.py [--jobs 2] [--build] [--show SUBSTR] [--rule F2]
 Prints "FORMATS head vs main: N/M identical; A approved (by class); U unapproved; H head-rule failures; F findings"
@@ -89,7 +93,19 @@ def _case(name, size, fk, dk, dp, objects):
     return c
 
 
-def approved_class(case):
+def same_readout(hx, mx):
+    """head draws the readout exactly as main does: same text, same px (to 0.01)"""
+    hr, mr = (hx or {}).get('readout'), (mx or {}).get('readout')
+    return hr is not None and mr is not None and hr['text'] == mr['text'] and abs(hr['px'] - mr['px']) <= 0.01
+
+
+def ticks_only(hx, mx):
+    """only the tick text changed: readout (text, px), aria-label and tooltip items equal main's"""
+    return (hx is not None and mx is not None and hx['value'] == mx['value'] and same_readout(hx, mx)
+            and hx['aria'] == mx['aria'] and hx['tips'] == mx['tips'])
+
+
+def approved_class(case, hx=None, mx=None):
     fk, dk = case['fk'], case['dk']
     if fk in QUOTED:
         return 'quoted-text'
@@ -99,6 +115,8 @@ def approved_class(case):
         return 'huge-percent'
     if fk == 'sections' and dk == 'zero':
         return 'zero-section'
+    if fk != 'percent-escaped' and ticks_only(hx, mx):  # escaped literals stay open (owner decision)
+        return 'ticks-in-model-format'
     return None
 
 
@@ -218,7 +236,11 @@ def main():
             continue
         identical = h['dom'] == m['dom'] and h['png'] == m['png']
         for p in head_rules(by_name[n], h['x']):
-            if identical:  # certified behaviour, byte-identical to main: reported, not this round's to change
+            if p.startswith('F6b readout ') and same_readout(h['x'], m['x']):
+                identical_readout = True
+            else:
+                identical_readout = False
+            if identical or identical_readout:  # certified behaviour (whole render, or the F6b readout itself)
                 legacy.append(f'{n}: {p}')
                 continue
             rule_fail.append(f'{n}: {p}')
@@ -232,7 +254,7 @@ def main():
         if h['dom'] == m['dom'] and h['png'] == m['png']:
             same += 1
             continue
-        cls = approved_class(by_name[n])
+        cls = approved_class(by_name[n], h['x'], m['x'])
         if by_name[n]['fk'] not in QUOTED and by_name[n]['fk'] not in ('percent-quoted', 'percent-escaped', 'sections'):
             no_literal_diff.append(n)
         if cls:

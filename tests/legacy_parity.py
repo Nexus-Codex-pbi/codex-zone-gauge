@@ -15,6 +15,14 @@ the newest production-GUID package in dist/ -- in two page setups, and compares 
              does any DOM change other than the inline max-width / max-height on the two accent elements
              (fix round 3: the whole DOM used to be waived, so an accessible-name change passed).
 
+             A group with "kind": "registered-change" (tail round) registers a certified bug fixed on purpose: in
+             quirks head may differ from main; with "mask": "label-font-size" only the font sizes of the gauge's
+             labels may differ (DOM equal to main's after masking them, else UNEXPLAINED); in standards head must
+             equal head's OWN quirks render (DOM and PNG), i.e. the scrollbar fix and nothing more on top of it.
+             In the --titles matrix such a group lets a case differ without main's title ink leaving the card; with
+             "mask": "label-font-size" only while the DOM outside the title, the gauge transform and the label font
+             sizes equals main's (UNEXPLAINED otherwise); without a mask (a named change, e.g. labels thinned) freely.
+
   main vs dist  must be identical in both setups (proves main renders like the shipped package); any difference
                 is printed by name.
 
@@ -60,6 +68,21 @@ def accent_mask(dom):
     for line in dom.split('\n'):
         if 'codex-card-signature' in line:
             line = re.sub(r'\s*max-(?:width|height):\s*[^;"]*;', '', line).replace(' style=""', '')
+        out.append(line)
+    return '\n'.join(out)
+
+
+def font_mask(dom):
+    """registered-change "mask": "label-font-size": inside the instrument group only, every inline font-size"""
+    out, inst = [], None
+    for line in dom.split('\n'):
+        depth = len(line) - len(line.lstrip(' '))
+        if inst is not None and depth <= inst:
+            inst = None
+        if inst is not None:
+            line = re.sub(r'font-size: [\d.]+px;', 'font-size: <fit>;', line)
+        if 'class="alt-instrument-group"' in line:
+            inst = depth
         out.append(line)
     return '\n'.join(out)
 
@@ -134,9 +157,10 @@ def render_batch(batch, plant=None):
                     png = page.screenshot()
                     context.close()
                     rec = {'dom': harness.sha(dom.encode()), 'png': harness.sha(png), 'dom_accent': harness.sha(accent_mask(dom).encode()),
+                           'dom_font': harness.sha(font_mask(dom).encode()),
                            'finding': (f'pageerror {errors[:1]}' if errors else f'renderingFailed {receipts["failed"][:1]}' if receipts['failed'] else None)}
                 except Exception as error:
-                    rec = {'dom': None, 'png': None, 'dom_accent': None, 'finding': f'HARNESS {str(error).splitlines()[0][:200]}'}
+                    rec = {'dom': None, 'png': None, 'dom_accent': None, 'dom_font': None, 'finding': f'HARNESS {str(error).splitlines()[0][:200]}'}
                 out.append(((setup, kind, name), rec))
             browser.close()
     return out
@@ -172,7 +196,7 @@ def title_batch(items, plant=None):
     return out
 
 
-def title_verdict(names, res, registered):
+def title_verdict(names, res, registered, changed=None):
     """Title-matrix rule. A case may differ from main only when registered, main's title INK left the card in that
     render (screenshot difference, fix round 3; the font box is no longer the measure), and everything outside the
     title, the gauge's fit transform and the left-out title's accessible-name item equals main (UNEXPLAINED)."""
@@ -188,8 +212,10 @@ def title_verdict(names, res, registered):
             diff.append(n)
     unregistered = [n for n in diff if n not in registered]
     stale = [n for n in registered if n in names and n not in diff]
-    fitted = [n for n in registered if n in names and res[('main', n)]['outside'] is not True]
-    unexplained = [n for n in diff if n in registered and res[('head', n)]['dom_title'] != res[('main', n)]['dom_title']]
+    changed = changed or {}
+    fitted = [n for n in registered if n in names and n not in changed and res[('main', n)]['outside'] is not True]
+    unexplained = [n for n in diff if n in registered and changed.get(n) != 'any'
+                   and res[('head', n)]['dom_title'] != res[('main', n)]['dom_title']]
     return same, diff, unregistered, stale, fitted, unexplained, findings
 
 
@@ -198,10 +224,13 @@ def main_titles(jobs, only=''):
         harness.bundle_for(kind)
     reg = json.loads((HERE / 'registered_deltas.json').read_text())
     registered = {}
+    changed = {}  # registered-change: may differ without main's title ink outside; 'font' = title mask must hold
     for entry in reg['groups']:
         if entry.get('matrix') == 'titles':
             for name in entry['cases']:
-                registered[name] = entry['name']
+                registered.setdefault(name, entry['name'])
+                if entry.get('kind') == 'registered-change':
+                    changed[name] = 'font' if entry.get('mask') == 'label-font-size' else 'any'
     cases = [c['name'] for c in harness.title_cases()]
     unknown = [n for n in registered if n not in cases]
     if only:  # mutant runs: a subset; registrations outside it are not judged
@@ -212,7 +241,7 @@ def main_titles(jobs, only=''):
     items = [(k, n) for k in ('head', 'main') for n in cases]
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         res = dict(r for part in pool.map(title_batch, [items[i::jobs] for i in range(jobs)]) for r in part)
-    same, diff, unregistered, stale, fitted, unexplained, findings = title_verdict(cases, res, registered)
+    same, diff, unregistered, stale, fitted, unexplained, findings = title_verdict(cases, res, registered, changed)
     outside_main = [n for n in cases if res[('main', n)]['outside']]
     box_only = [n for n in cases if res[('main', n)].get('box_outside') and not res[('main', n)]['outside']]
     by_group = {}
@@ -282,7 +311,7 @@ def run_plants():
     return 0 if caught == 6 else 1
 
 
-def cases_unexplained(res, names, allowed, markup_only):
+def cases_unexplained(res, names, allowed, markup_only, changed=None):
     """Registered-case rule for the main matrix, both setups. Standards: head standards must equal main quirks
     (scrollbar removed). Markup-only (ZS1): pixels equal main's AND the DOM equals main's after removing only the
     accent's inline max-width/max-height (fix round 3; the whole DOM used to be waived)."""
@@ -293,7 +322,13 @@ def cases_unexplained(res, names, allowed, markup_only):
         ref = res[('quirks', 'main', n)]
         for setup in SETUPS:
             hd = res[(setup, 'head', n)]
-            if n in markup_only:
+            if changed and n in changed:  # registered-change: n -> 'font' (masked) or 'any'
+                own = res[('quirks', 'head', n)]
+                if setup == 'standards':
+                    ok = hd['dom'] == own['dom'] and hd['png'] == own['png']
+                else:
+                    ok = changed[n] == 'any' or hd['dom_font'] == ref['dom_font']
+            elif n in markup_only:
                 ok = hd['dom_accent'] == ref['dom'] and hd['png'] == ref['png']
             elif setup == 'standards':
                 ok = hd['dom'] == ref['dom'] and hd['png'] == ref['png']
@@ -326,11 +361,16 @@ def main():
     reg = json.loads((HERE / 'registered_deltas.json').read_text())
     registered = {s: {} for s in SETUPS}
     markup_only = set()  # cases whose registered delta is "same pixels as main, accent markup differs"
+    changed = {}  # registered-change cases: 'font' (label font sizes only) or 'any'
     for entry in reg['groups']:
         if entry.get('matrix', 'cases') != 'cases':
             continue
         if entry.get('kind') == 'markup-only':
             markup_only.update(entry['cases'])
+        if entry.get('kind') == 'registered-change':
+            for name in entry['cases']:
+                mode = 'font' if entry.get('mask') == 'label-font-size' else 'any'
+                changed[name] = 'any' if 'any' in (mode, changed.get(name)) else 'font'
         for setup in entry['setups']:
             for name in entry['cases']:
                 registered[setup].setdefault(name, entry['reason'])
@@ -359,7 +399,7 @@ def main():
             unregistered = [(n, w) for n, w in diff if n not in allowed]
             stale = [n for n in allowed if n not in dict(diff)]
             if a == 'head':
-                unexplained = [u.split(':', 1)[1] for u in cases_unexplained(res, [n for n, w in diff], allowed, markup_only)
+                unexplained = [u.split(':', 1)[1] for u in cases_unexplained(res, [n for n, w in diff], allowed, markup_only, changed)
                                if u.startswith(setup + ':')]
             print(f'PARITY {setup} {a} vs {b}: {same}/{len(cases)} identical; {len(diff) - len(unregistered)} registered; '
                   f'{len(unregistered)} unregistered; {len(stale)} stale; {len(unexplained)} unexplained; {len(findings)} findings')

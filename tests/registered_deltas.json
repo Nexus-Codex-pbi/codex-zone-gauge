@@ -330,6 +330,187 @@
    "cases": [
     "state-too-small__60x40__light"
    ]
+  },
+  {
+   "name": "ZD1-dial-scale-labels-print-at-one-size",
+   "setups": [
+    "quirks",
+    "standards"
+   ],
+   "kind": "registered-change",
+   "mask": "label-font-size",
+   "reason": "Tail round fix 1 (owner ruling, certified bug since 98c2b1a, first certified in 1.1.0.34): every label on a dial scale prints at ONE size, the smallest every kept label fits at; the per-label fit drew mixed sizes (realistic 0..100: 100 at 11.75 px beside 13 px). Only the gauge labels' font sizes may differ from main (DOM equal after masking them); standards must equal head's own quirks render.",
+   "cases": [
+    "pressureDial__110x420__title-off__light__realistic",
+    "pressureDial__110x420__title-on__light__long-name",
+    "pressureDial__120x80__title-off__light__realistic",
+    "pressureDial__120x80__title-on__light__long-name",
+    "pressureDial__1280x720__title-off__light__realistic",
+    "pressureDial__1280x720__title-on__dark__realistic",
+    "pressureDial__1280x720__title-on__light__long-name",
+    "pressureDial__160x100__title-off__light__realistic",
+    "pressureDial__160x100__title-on__light__long-name",
+    "pressureDial__211x154__title-off__light__realistic",
+    "pressureDial__211x154__title-on__light__long-name",
+    "pressureDial__211x154__title-on__light__over-max",
+    "pressureDial__335x211__title-off__light__realistic",
+    "pressureDial__335x211__title-on__dark__realistic",
+    "pressureDial__335x211__title-on__light__long-name",
+    "pressureDial__335x211__title-on__light__realistic__border",
+    "pressureDial__480x270__title-off__light__realistic",
+    "pressureDial__480x270__title-on__light__long-name",
+    "pressureDial__480x270__title-on__light__over-max",
+    "pressureDial__800x450__title-off__light__realistic",
+    "pressureDial__800x450__title-on__light__long-name",
+    "pressureDial__90x60__title-off__light__realistic",
+    "pressureDial__90x60__title-on__light__long-name",
+    "tachometer__120x80__title-off__light__realistic",
+    "tachometer__120x80__title-on__light__long-name",
+    "tachometer__160x100__title-off__light__realistic",
+    "tachometer__160x100__title-on__light__long-name",
+    "tachometer__211x154__title-on__light__long-name",
+    "tachometer__211x154__title-on__light__over-max",
+    "tachometer__90x60__title-off__light__realistic",
+    "tachometer__90x60__title-on__light__long-name"
+   ]
+  },
+  {
+   "name": "ZF3-scale-labels-in-the-model-format-huge-and-negative",
+   "setups": [
+    "quirks",
+    "standards"
+   ],
+   "kind": "registered-change",
+   "reason": "Fix round 4 fix 3 (owner ruling: every number prints through the shared formatter): the scale labels of the huge (9.9e11 / 1e12) and negative (-5000..5000) data sets print through the model format with an Auto K/M/B/T unit, so their tick text changes (main printed String(rounded value)); thinning may keep a different label set. Standards must equal head's own quirks render.",
+   "cases": [
+    "pressureDial__211x154__title-on__light__huge",
+    "pressureDial__211x154__title-on__light__negative",
+    "pressureDial__480x270__title-on__light__huge",
+    "pressureDial__480x270__title-on__light__negative",
+    "speedometer__211x154__title-on__light__huge",
+    "speedometer__211x154__title-on__light__negative",
+    "speedometer__480x270__title-on__light__huge",
+    "speedometer__480x270__title-on__light__negative",
+    "tachometer__211x154__title-on__light__huge",
+    "tachometer__211x154__title-on__light__negative",
+    "tachometer__480x270__title-on__light__huge",
+    "tachometer__480x270__title-on__light__negative",
+    "thermometer__211x154__title-on__light__huge",
+    "thermometer__211x154__title-on__light__negative",
+    "thermometer__480x270__title-on__light__huge",
+    "thermometer__480x270__title-on__light__negative"
+   ]
+  },
+  {
+   "name": "ZF4-high-contrast-zone-word-in-segoe-ui",
+   "setups": [
+    "quirks",
+    "standards"
+   ],
+   "kind": "registered-change",
+   "reason": "Fix round 4 fix 4 (certified bug): under high contrast the zone word prints in Segoe UI like the rest of the gauge, not the browser serif; the font family and the glyphs change. Standards must equal head's own quirks render.",
+   "cases": [
+    "pressureDial__1280x720__title-on__hc__realistic",
+    "pressureDial__335x211__title-on__hc__realistic",
+    "progressRing__1280x720__title-on__hc__realistic",
+    "progressRing__335x211__title-on__hc__realistic",
+    "segmentedMeter__1280x720__title-on__hc__realistic",
+    "segmentedMeter__335x211__title-on__hc__realistic",
+    "speedometer__1280x720__title-on__hc__realistic",
+    "speedometer__335x211__title-on__hc__realistic",
+    "tachometer__1280x720__title-on__hc__realistic",
+    "tachometer__335x211__title-on__hc__realistic",
+    "thermometer__1280x720__title-on__hc__realistic",
+    "thermometer__335x211__title-on__hc__realistic"
+   ]
+  },
+  {
+   "name": "ZT3-dial-scale-labels-print-at-one-size",
+   "setups": [
+    "quirks"
+   ],
+   "matrix": "titles",
+   "kind": "registered-change",
+   "reason": "Tail round fix 1 in the title matrix: the dial scale labels print at one size, so a dial render differs from main although its title is unchanged; allowed only while the DOM outside the title, the gauge transform and the label font sizes equals main (the title-matrix mask).",
+   "cases": [
+    "title144__pressureDial__110x420__long",
+    "title144__pressureDial__110x420__short",
+    "title144__pressureDial__1280x720__long",
+    "title144__pressureDial__1280x720__short",
+    "title144__pressureDial__300x200__long",
+    "title144__pressureDial__300x200__short",
+    "title144__pressureDial__617x335__long",
+    "title144__pressureDial__617x335__short",
+    "title14__pressureDial__110x420__long",
+    "title14__pressureDial__110x420__short",
+    "title14__pressureDial__120x80__long",
+    "title14__pressureDial__120x80__short",
+    "title14__pressureDial__1280x720__long",
+    "title14__pressureDial__1280x720__short",
+    "title14__pressureDial__300x200__long",
+    "title14__pressureDial__300x200__short",
+    "title14__pressureDial__617x335__long",
+    "title14__pressureDial__617x335__short",
+    "title14__pressureDial__90x60__long",
+    "title14__pressureDial__90x60__short",
+    "title14__tachometer__120x80__long",
+    "title14__tachometer__120x80__short",
+    "title14__tachometer__90x60__long",
+    "title14__tachometer__90x60__short",
+    "title40__pressureDial__110x420__long",
+    "title40__pressureDial__110x420__short",
+    "title40__pressureDial__120x80__long",
+    "title40__pressureDial__120x80__short",
+    "title40__pressureDial__1280x720__long",
+    "title40__pressureDial__1280x720__short",
+    "title40__pressureDial__300x200__long",
+    "title40__pressureDial__300x200__short",
+    "title40__pressureDial__617x335__long",
+    "title40__pressureDial__617x335__short",
+    "title40__tachometer__120x80__long",
+    "title40__tachometer__120x80__short",
+    "title40__tachometer__300x200__long",
+    "title40__tachometer__300x200__short",
+    "title53__pressureDial__126x60__W__spacing17",
+    "title72__pressureDial__110x420__long",
+    "title72__pressureDial__110x420__short",
+    "title72__pressureDial__120x80__long",
+    "title72__pressureDial__120x80__long__spacing40",
+    "title72__pressureDial__1280x720__long",
+    "title72__pressureDial__1280x720__short",
+    "title72__pressureDial__300x200__long",
+    "title72__pressureDial__300x200__short",
+    "title72__pressureDial__617x335__long",
+    "title72__pressureDial__617x335__short",
+    "title96__pressureDial__110x420__long",
+    "title96__pressureDial__110x420__short",
+    "title96__pressureDial__1280x720__long",
+    "title96__pressureDial__1280x720__short",
+    "title96__pressureDial__300x200__long",
+    "title96__pressureDial__300x200__short",
+    "title96__pressureDial__617x335__long",
+    "title96__pressureDial__617x335__short"
+   ],
+   "mask": "label-font-size"
+  },
+  {
+   "name": "ZT4-dial-labels-thinned-on-a-tiny-gauge",
+   "setups": [
+    "quirks"
+   ],
+   "matrix": "titles",
+   "kind": "registered-change",
+   "reason": "Fix round 4 fix 2 (labels thinned until no two overlap), what remains after the tail round's 1 px tolerance: a title of 40 px on a 90x60 tile or 144 px on 300x200 leaves the dial a few px tall, where glyph hinting at that rendered size widens the label boxes in design space until neighbours overlap by more than 1 px; main drew every label, head thins them (the first and last always show; every tick mark stays). Seen in the DOM: title40 pressureDial 90x60 drops 10, 20, 40, 50, 60, 70...; title144 tachometer 300x200 drops 10, 30, 50, 70, 90.",
+   "cases": [
+    "title144__tachometer__300x200__long",
+    "title144__tachometer__300x200__short",
+    "title40__pressureDial__90x60__long",
+    "title40__pressureDial__90x60__short",
+    "title40__speedometer__90x60__long",
+    "title40__speedometer__90x60__short",
+    "title40__tachometer__90x60__long",
+    "title40__tachometer__90x60__short"
+   ]
   }
  ]
 }
