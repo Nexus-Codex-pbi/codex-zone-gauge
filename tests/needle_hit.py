@@ -8,6 +8,11 @@
   H1  The whole gauge is one hit target: a real mouse click on the hub, the needle, the empty dial face, a scale
       label and the readout each selects the gauge's data point; a click on empty space outside the gauge
       clears the selection. Every style: the centre of the instrument and the readout select, the corner clears.
+  N2  (desk10b, owner's Desktop report on f661325: "slightly stubby at 400x300; a few pixels longer would still
+      clear the labels") Pressure Dial: the needle polygon is rotated in page through the whole 270 degree sweep
+      (0.1 degree steps; the start angle is checked against the render at value $0) and its screen distance to every
+      shown label's box is measured. Passes when the least clearance is >= 2.0 px AND (the needle is at its full
+      86 design px OR the least clearance is <= 3.0 px, i.e. not stubby).
 
   ZG_OUT=<scratch> python3 tests/needle_hit.py [--build] [--bundle PATH] [--shots DIR] [--show SUBSTR]
 Prints "NEEDLE_HIT: P/N pass, F fail, E harness errors" and exits 1 unless F == 0 and E == 0.
@@ -41,6 +46,8 @@ def cases():
     for (w, h) in ((400, 300), (760, 400), (400, 250), (160, 100)):
         for v in TICKS + [OWNER]:
             out.append(case(f'N1__pressureDial__{w}x{h}__value-{v}', (w, h), 'pressureDial', v))
+    for (w, h) in ((400, 300), (760, 400), (400, 250), (160, 100), (110, 200), (120, 200)):
+        out.append(case(f'N2__pressureDial__{w}x{h}__clearance', (w, h), 'pressureDial', 0, kind='N2'))
     out.append(case('H1__pressureDial__400x300__owner', (400, 300), 'pressureDial', OWNER, kind='H1'))
     for style in harness.STYLES:
         out.append(case(f'H1s__{style}__400x300__owner', (400, 300), style, OWNER, kind='H1s'))
@@ -94,7 +101,49 @@ POINTS_JS = r"""(kind) => {
 }"""
 
 
+CLEAR_JS = r"""() => {
+  const alt = document.querySelector('.alt-instrument-group');
+  const needle = alt && alt.querySelector('polygon');
+  if (!needle) return {error: 'no needle'};
+  const svg = needle.ownerSVGElement;
+  const xy = needle.getAttribute('points').trim().split(/\s+/).map(s => s.split(',').map(Number));
+  const cx = xy[1][0], cy = (xy[1][1] + xy[3][1]) / 2, len = xy[0][0] - cx;
+  const t0 = needle.getAttribute('transform');
+  const m = /rotate\(([-\d.]+)/.exec(t0);
+  const start = m ? -parseFloat(m[1]) : NaN;
+  const rects = [...alt.querySelectorAll('text')].filter(t => t.getAttribute('dominant-baseline') === 'central')
+    .map(t => { const r = t.getBoundingClientRect(); return {t: t.textContent, p: [[r.left, r.top], [r.right, r.top], [r.right, r.bottom], [r.left, r.bottom]]}; });
+  const sd = (p, a, b) => { const dx = b[0]-a[0], dy = b[1]-a[1], l2 = dx*dx+dy*dy; const u = l2 ? Math.max(0, Math.min(1, ((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l2)) : 0; return Math.hypot(p[0]-a[0]-u*dx, p[1]-a[1]-u*dy); };
+  const cross = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0])); return o(a,b,c) !== o(a,b,d) && o(c,d,a) !== o(c,d,b); };
+  const inside = (pt, poly) => { let s = 0; for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i+1)%poly.length]; const c = Math.sign((b[0]-a[0])*(pt[1]-a[1])-(b[1]-a[1])*(pt[0]-a[0])); if (c) { if (!s) s = c; else if (c !== s) return false; } } return true; };
+  const dist = (p, q) => { if (inside(p[0], q) || inside(q[0], p)) return 0; let best = Infinity;
+    for (let i = 0; i < p.length; i++) for (let j = 0; j < q.length; j++) { const a = p[i], b = p[(i+1)%p.length], c = q[j], d = q[(j+1)%q.length];
+      if (cross(a, b, c, d)) return 0; best = Math.min(best, sd(a, c, d), sd(b, c, d), sd(c, a, b), sd(d, a, b)); } return best; };
+  let min = Infinity, at = null, who = null;
+  for (let k = 0; k <= 2700; k++) {
+    const a = 225 - k * 0.1;
+    needle.setAttribute('transform', `rotate(${-a} ${cx} ${cy})`);
+    const ctm = needle.getScreenCTM();
+    const poly = xy.map(([x, y]) => { const p = svg.createSVGPoint(); p.x = x; p.y = y; const q = p.matrixTransform(ctm); return [q.x, q.y]; });
+    for (const r of rects) { const d = dist(poly, r.p); if (d < min) { min = d; at = a; who = r.t; } }
+  }
+  needle.setAttribute('transform', t0);
+  const ctm = needle.getScreenCTM();
+  return {min, at, who, start, len, lenPx: len * Math.hypot(ctm.a, ctm.b), labels: rects.length};
+}"""
+
+
 def run(page, c):
+    if c['kind'] == 'N2':
+        r = page.evaluate(CLEAR_JS)
+        if 'error' in r:
+            return False, r['error']
+        if abs(r['start'] - 225) > 0.01:
+            return False, f'start angle {r["start"]} is not the 225 degrees this sweep assumes'
+        full = abs(r['len'] - 86) < 0.01
+        ok = r['labels'] >= 2 and r['min'] >= 2.0 and (full or r['min'] <= 3.0)
+        return ok, (f'least clearance {r["min"]:.2f} px ("{r["who"]}" at {r["at"]:.1f} deg), needle {r["len"]:.2f} design px '
+                    f'= {r["lenPx"]:.1f} px, {r["labels"]} labels' + ('' if ok else ' -> needs >= 2.0 and (full length or <= 3.0)'))
     if c['kind'] == 'N1':
         r = page.evaluate(NEEDLE_JS)
         if 'error' in r:

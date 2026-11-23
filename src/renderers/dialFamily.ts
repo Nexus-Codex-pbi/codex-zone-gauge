@@ -30,6 +30,81 @@ interface DialSpec {
     needleInsideLabels?: boolean;
 }
 
+/** Report px the needle stays clear of every shown scale label (owner, f661325 report). */
+export const NEEDLE_LABEL_GAP_PX = 2.25;
+
+interface Box { x: number; y: number; width: number; height: number; }
+
+function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function segsCross(a: number[], b: number[], c: number[], d: number[]): boolean {
+    const o = (p: number[], q: number[], r: number[]) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+    return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b);
+}
+
+/** Distance between two convex polygons (0 when they touch or overlap). */
+function polyDist(p: number[][], q: number[][]): number {
+    const inside = (pt: number[], poly: number[][]): boolean => {
+        let s = 0;
+        for (let i = 0; i < poly.length; i++) {
+            const a = poly[i], b = poly[(i + 1) % poly.length];
+            const c = Math.sign((b[0] - a[0]) * (pt[1] - a[1]) - (b[1] - a[1]) * (pt[0] - a[0]));
+            if (c !== 0) { if (s === 0) s = c; else if (c !== s) return false; }
+        }
+        return true;
+    };
+    if (inside(p[0], q) || inside(q[0], p)) return 0;
+    let best = Infinity;
+    for (let i = 0; i < p.length; i++) {
+        const a = p[i], b = p[(i + 1) % p.length];
+        for (let j = 0; j < q.length; j++) {
+            const c = q[j], d = q[(j + 1) % q.length];
+            if (segsCross(a, b, c, d)) return 0;
+            best = Math.min(best, segDist(a[0], a[1], c[0], c[1], d[0], d[1]), segDist(b[0], b[1], c[0], c[1], d[0], d[1]),
+                segDist(c[0], c[1], a[0], a[1], b[0], b[1]), segDist(d[0], d[1], a[0], a[1], b[0], b[1]));
+        }
+    }
+    return best;
+}
+
+/** The needle polygon (needlePoints) at length len, rotated as needleTransform(cx, cy, aDeg) draws it. */
+function needlePolygon(cx: number, cy: number, len: number, w: number, aDeg: number): number[][] {
+    const r = aDeg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    return [[len, 0], [0, -w], [-len * 0.22, 0], [0, w]].map(([x, y]) => [cx + x * c + y * s, cy - x * s + y * c]);
+}
+
+/**
+ * Longest needle (at most maxLen) whose polygon, at every angle from a0 to a0 - span in
+ * quarter-degree steps, stays at least `gap` design px from every box.
+ */
+export function longestClearNeedle(boxes: Box[], cx: number, cy: number, a0: number, span: number, maxLen: number, gap: number): number {
+    const rects = boxes.map(b => [[b.x, b.y], [b.x + b.width, b.y], [b.x + b.width, b.y + b.height], [b.x, b.y + b.height]]);
+    const steps = Math.max(1, Math.ceil(Math.abs(span) * 4));
+    const clear = (len: number): boolean => {
+        for (let k = 0; k <= steps; k++) {
+            const poly = needlePolygon(cx, cy, len, 6, a0 - span * k / steps);
+            const xs = poly.map(p => p[0]), ys = poly.map(p => p[1]);
+            const x0 = Math.min(...xs) - gap, x1 = Math.max(...xs) + gap, y0 = Math.min(...ys) - gap, y1 = Math.max(...ys) + gap;
+            for (const rect of rects) {
+                if (rect[1][0] < x0 || rect[0][0] > x1 || rect[2][1] < y0 || rect[0][1] > y1) continue;
+                if (polyDist(poly, rect) < gap) return false;
+            }
+        }
+        return true;
+    };
+    if (clear(maxLen)) return maxLen;
+    let lo = 0, hi = maxLen;
+    for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        if (clear(mid)) lo = mid; else hi = mid;
+    }
+    return lo;
+}
+
 function labelsFor(ctx: GaugeRenderCtx, count: number): string[] {
     return scaleTicks(ctx, count).map(v => ctx.scaleText(v, count));
 }
@@ -251,20 +326,20 @@ function renderDial(ctx: GaugeRenderCtx, spec: DialSpec, redSpan: { f0: number; 
     // painted with the board gradient there is no single hex to glow, so the
     // face's own needle token stands in for it.
     const needleGlow = markGlow(ctx, needleClr ?? ft.needle, null);
-    // The needle's sweep is the disc of its length about the hub (its tail and
-    // shoulders sit inside it), so a needle shorter than the nearest point of
-    // every shown label's box, less a 4 design px gap, can point at any value
-    // without covering a label.
+    // The needle is as long as it can be while its painted shape, at EVERY
+    // angle of the scale's sweep, stays at least NEEDLE_LABEL_GAP_PX report px
+    // clear of every shown label's box (owner's Desktop report on f661325: the
+    // e725e15 needle, the nearest point of any label's box less 4 design px,
+    // read "slightly stubby at 400x300"). Measured on the needle polygon itself
+    // (tip, shoulders and tail) swept in quarter-degree steps, in design px
+    // converted from report px through the group's screen scale.
     let needleLen = spec.needleLen;
-    if (spec.needleInsideLabels) {
-        let inner = Infinity;
-        for (const i of kept) {
-            const b = (labelEls[i].node() as SVGTextElement).getBBox();
-            const dx = Math.max(b.x - cx, 0, cx - (b.x + b.width));
-            const dy = Math.max(b.y - cy, 0, cy - (b.y + b.height));
-            inner = Math.min(inner, Math.hypot(dx, dy));
-        }
-        if (isFinite(inner)) needleLen = Math.max(12, Math.min(spec.needleLen, inner - 4));
+    if (spec.needleInsideLabels && kept.length) {
+        const boxes = kept.map(i => (labelEls[i].node() as SVGTextElement).getBBox());
+        const ctm = (g.node() as SVGGElement).getScreenCTM();
+        const pxPerUnit = ctm ? Math.hypot(ctm.a, ctm.b) : 1;
+        const gap = NEEDLE_LABEL_GAP_PX / Math.max(1e-6, pxPerUnit) + (hc ? 1 : 0);
+        needleLen = Math.max(12, Math.min(spec.needleLen, longestClearNeedle(boxes, cx, cy, a0, span, spec.needleLen, gap)));
     }
     g.append("polygon")
         .attr("points", needlePoints(cx, cy, needleLen, 6))

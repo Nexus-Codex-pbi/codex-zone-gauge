@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mutants for the real-scrollbar fix round 1 (M1), the title-height fix round 2 (MT*), fix round 3 (MF*), round 6 (MX1, MR*, MP*) and Desktop round 3 (MN1, MH1). Each mutant reverts ONE fix line in a throw-away git-archive copy
+# Mutants for the real-scrollbar fix round 1 (M1), the title-height fix round 2 (MT*), fix round 3 (MF*), round 6 (MX1, MR*, MP*), Desktop round 3 (MN1, MH1) and desk10b (MN2, MN3, MB1). Each mutant reverts ONE fix line in a throw-away git-archive copy
 # of HEAD (the working tree is never touched), rebuilds the harness bundle from that copy and runs the gate
 # that must catch it. A mutant SURVIVES when the gate passes; a HARNESS ERROR is a mutant whose edit anchor is
 # missing, whose edit changed nothing, whose bundle failed to build, or whose gate died without a verdict.
@@ -48,6 +48,9 @@ MUTANTS=(
   # Desktop findings round 3 (b2de98d). Gate "needlehit FILTER" runs tests/needle_hit.py --show FILTER.
   "MN1-needle-inside-labels|src/renderers/dialFamily.ts|lit:labelsOverNeedle: true, needleInsideLabels: true,|labelsOverNeedle: true,|needlehit N1__pressureDial__400x300__value-1200000"
   "MH1-instrument-box-hit-target|src/visual.ts|lit:return box.width > 0 && box.height > 0|return false && box.width > 0 && box.height > 0|needlehit H1__pressureDial__400x300"
+  # desk10b (owner's Desktop report on f661325)
+  "MN2-needle-gap-not-stubby|src/renderers/dialFamily.ts|lit:export const NEEDLE_LABEL_GAP_PX = 2.25;|export const NEEDLE_LABEL_GAP_PX = 6;|needlehit N2__pressureDial__400x300"
+  "MN3-needle-gap-at-least-2px|src/renderers/dialFamily.ts|lit:export const NEEDLE_LABEL_GAP_PX = 2.25;|export const NEEDLE_LABEL_GAP_PX = 1;|needlehit N2__pressureDial__400x300"
   "MF3b-ink-descent-not-font-descent|src/visual.ts|lit:metrics.actualBoundingBoxDescent;|metrics.fontBoundingBoxDescent;|parity title53__pressureDial__126x60__W,title72__speedometer__120x80__long"
 )
 
