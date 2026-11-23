@@ -155,12 +155,17 @@ function renderDial(ctx: GaugeRenderCtx, spec: DialSpec, redSpan: { f0: number; 
         kept.push(last);
         return kept;
     };
+    // Two label boxes count as overlapping only when they share more than
+    // about one design px both ways: the font box carries empty space above
+    // and below the digits, so a hairline box contact is no visible overlap
+    // and must not cost a label.
+    const OVERLAP_TOLERANCE = 1;
     const overlaps = (kept: number[]): boolean => {
         const boxes = kept.map(i => (labelEls[i].node() as SVGTextElement).getBBox());
         for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
             const a = boxes[i], b = boxes[j];
-            if (Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 0
-                && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 0) return true;
+            if (Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > OVERLAP_TOLERANCE
+                && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > OVERLAP_TOLERANCE) return true;
         }
         return false;
     };
