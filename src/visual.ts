@@ -139,6 +139,31 @@ function literalSpans(section: string): { mask: boolean[]; text: string } {
     return { mask, text };
 }
 
+/** Literal text longer than this (trimmed) is a long unit: a scale label
+ *  prints the number only and the unit stays in the readout (round 4 ruling).
+ *  "kg", "kWh", "kPa", "°C" stay on the labels. */
+const TICK_UNIT_MAX_CHARS = 4;
+
+/** The model format a scale label prints with: each section that carries a
+ *  digit placeholder and literal text longer than TICK_UNIT_MAX_CHARS loses
+ *  that literal text ("0.0\" kilogrammes per cubic metre\"" -> "0.0"). A
+ *  section without a digit (a text-only zero section) and every short unit
+ *  are kept as written. */
+function withoutLongUnit(format: string): string {
+    return numericSections(format).map(section => {
+        const spans = literalSpans(section);
+        if (spans.text.trim().length <= TICK_UNIT_MAX_CHARS) return section;
+        let kept = "";
+        let digit = false;
+        for (let i = 0; i < section.length; i++) {
+            if (spans.mask[i]) continue;
+            kept += section[i];
+            if (section[i] === "0" || section[i] === "#") digit = true;
+        }
+        return digit ? kept : section;
+    }).join(";");
+}
+
 /** True when the model format is a currency format: the standard C / Currency
  *  names, or a currency sign (or a `[$…]` locale tag) outside literal text in
  *  its first section. Decides only whether a tick scale prints 2 decimals. */
@@ -821,10 +846,13 @@ export class Visual implements IVisual {
                 if (tickExponent) return formatModelNumber(v, v === 0 ? "0" : "0.#E+0", this.host.locale);
                 const step = (tickCount > 1 ? Math.abs(maxVal - minVal) / (tickCount - 1) : Math.abs(maxVal - minVal)) * scale / tickUnit.divisor;
                 const digits = scaleDigits(step);
+                // A long unit stays in the readout; the label prints the number (round 4 ruling).
+                const scaleFmt = modelFmt ? withoutLongUnit(modelFmt) : modelFmt;
                 const tickFmt = modelIsCurrency && tickUnit.divisor === 1
-                    ? withFractionDigits(modelFmt, 2)
-                    : withFractionDigits(modelFmt || "0", digits, "#");
-                return tickUnit.divisor > 1
+                    ? withFractionDigits(scaleFmt, 2)
+                    : withFractionDigits(scaleFmt || "0", digits, "#");
+                // Zero carries no display unit: "$0", not "$0K" (round 4 ruling).
+                return tickUnit.divisor > 1 && v !== 0
                     ? formatModelNumberInUnitsCompact(v, tickFmt, tickUnit.divisor, tickUnit.suffix, this.host.locale)
                     : formatModelNumber(v, tickFmt, this.host.locale);
             };

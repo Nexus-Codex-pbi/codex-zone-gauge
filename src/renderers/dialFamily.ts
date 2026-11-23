@@ -21,6 +21,9 @@ interface DialSpec {
     bandR: number | null;           // red band radius (null = no band)
     valueY: number; unitY: number;  // text baselines in design space
     valueSize: number;
+    /** Scale labels drawn over the needle (Pressure Dial: its needle sweeps
+     *  through the label ring, round 4 ruling). */
+    labelsOverNeedle?: boolean;
 }
 
 function labelsFor(ctx: GaugeRenderCtx, count: number): string[] {
@@ -259,6 +262,11 @@ function renderDial(ctx: GaugeRenderCtx, spec: DialSpec, redSpan: { f0: number; 
     if (!hc) g.append("circle").attr("cx", cx - 3).attr("cy", cy - 3).attr("r", 3).attr("fill", "rgba(255,255,255,0.6)");
     g.append("circle").attr("cx", cx).attr("cy", cy).attr("r", 3)
         .attr("fill", hc ? bg : (needleClr ? "#000000" : ft.hubi));
+    // Pressure Dial: the needle (86) is longer than the label ring (60), so it
+    // swept over the labels and hid the one it pointed at. The labels are drawn
+    // after it, in their own ink: no halo colour has to match a background that
+    // may be transparent, an image or a forced theme (round 4 ruling).
+    if (spec.labelsOverNeedle) labelEls.forEach((el, i) => { if (kept.indexOf(i) >= 0) el.raise(); });
 
     // Value + unit — pane colour/font overrides win; board look is the auto.
     // These use the CANVAS tokens, not the face tokens: on the 240° dials the
@@ -298,6 +306,7 @@ export function renderPressureDial(ctx: GaugeRenderCtx): void {
         // valueY nudged down so the readout clears that same bottom label pair.
         cfg: { rOut: 98, rMajIn: 84, rMinIn: 90, rNum: 60, majCount: 11, minorPer: 1, labels: [] },
         face: false, needleLen: 86, bandR: 101, valueY: 198, unitY: 218, valueSize: 30,
+        labelsOverNeedle: true,
     }, null, null);
 }
 
