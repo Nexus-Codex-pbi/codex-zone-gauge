@@ -178,10 +178,16 @@ function renderDial(ctx: GaugeRenderCtx, spec: DialSpec, redSpan: { f0: number; 
         kept = candidate;
         const fr = kept.map(i => cfg.fractions[i]);
         const pitch = fr.length > 1 ? Math.min(...fr.slice(1).map((f, i) => f - fr[i])) : 1;
+        // Every label on one scale prints at ONE size: the smallest size
+        // that every kept label fits at (a per-label fit drew "$8K" large
+        // beside a small "$10K").
+        let size = 13;
         for (const i of kept) {
             labelEls[i].style("font-size", "13px");
             fitText(labelEls[i], Math.max(8, 2 * spec.cfg.rNum * Math.sin(pitch * span * Math.PI / 360) - 3));
+            size = Math.min(size, parseFloat(labelEls[i].style("font-size")));
         }
+        for (const i of kept) labelEls[i].style("font-size", `${size}px`);
         if (!overlaps(kept)) break;
     }
     labelEls.forEach((el, i) => { if (kept.indexOf(i) < 0) el.remove(); });
