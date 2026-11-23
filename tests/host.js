@@ -52,9 +52,21 @@ const ZG_HARNESS_SENTINEL = "ZG_HARNESS_SENTINEL_7c31";
             };
             return builder;
         };
+        // Desktop findings round 3: the selection manager records every call in window.ZG_SEL so a click case can
+        // read what a click did. Until something is selected it answers exactly as the old stub did.
+        const selLog = window.ZG_SEL = window.ZG_SEL || { calls: [] };
+        const keyOf = id => (id && id.getKey ? id.getKey() : null);
+        let selected = [];
         const selection = {
-            select: () => Promise.resolve([]), clear: () => Promise.resolve([]), getSelectionIds: () => [],
-            showContextMenu: () => Promise.resolve(), registerOnSelectCallback: () => {}, hasSelection: () => false,
+            select: (id, multi) => {
+                selLog.calls.push({ op: 'select', key: keyOf(id), multi: !!multi });
+                selected = multi ? selected.filter(s => keyOf(s) !== keyOf(id)).concat([id]) : [id];
+                return Promise.resolve(selected);
+            },
+            clear: () => { selLog.calls.push({ op: 'clear' }); selected = []; return Promise.resolve([]); },
+            getSelectionIds: () => selected,
+            showContextMenu: (id) => { selLog.calls.push({ op: 'menu', key: keyOf(id) }); return Promise.resolve(); },
+            registerOnSelectCallback: () => {}, hasSelection: () => selected.length > 0,
         };
         const hc = !!config.highContrast;
         const page = config.pageBackground || '#ffffff';

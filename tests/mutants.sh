@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mutants for the real-scrollbar fix round 1 (M1), the title-height fix round 2 (MT*), fix round 3 (MF*) and round 6 (MX1, MR*, MP*). Each mutant reverts ONE fix line in a throw-away git-archive copy
+# Mutants for the real-scrollbar fix round 1 (M1), the title-height fix round 2 (MT*), fix round 3 (MF*), round 6 (MX1, MR*, MP*) and Desktop round 3 (MN1, MH1). Each mutant reverts ONE fix line in a throw-away git-archive copy
 # of HEAD (the working tree is never touched), rebuilds the harness bundle from that copy and runs the gate
 # that must catch it. A mutant SURVIVES when the gate passes; a HARNESS ERROR is a mutant whose edit anchor is
 # missing, whose edit changed nothing, whose bundle failed to build, or whose gate died without a verdict.
@@ -43,6 +43,8 @@ MUTANTS=(
   "MR2-compact-1px-larger|src/renderers/helpers.ts|lit:compactPx - fullPx >= COMPACT_GAIN_PX|false|formats F6d fmt-currency__million"
   "MP1-labels-over-needle|src/renderers/dialFamily.ts|lit:        labelsOverNeedle: true,\n||formats F6f fmt-plain__three__dpmodel__pressureDial__617x335"
   "MP2-zero-tick-no-unit|src/visual.ts|lit:return tickUnit.divisor > 1 && v !== 0|return tickUnit.divisor > 1|formats F6e fmt-currency__huge"
+  # Desktop findings round 3 (b2de98d). Gate "needlehit FILTER" runs tests/needle_hit.py --show FILTER.
+  "MN1-needle-inside-labels|src/renderers/dialFamily.ts|lit:labelsOverNeedle: true, needleInsideLabels: true,|labelsOverNeedle: true,|needlehit N1__pressureDial__400x300__value-1200000"
   "MF3b-ink-descent-not-font-descent|src/visual.ts|lit:metrics.actualBoundingBoxDescent;|metrics.fontBoundingBoxDescent;|parity title53__pressureDial__126x60__W,title72__speedometer__120x80__long"
 )
 
@@ -84,6 +86,10 @@ EOF
       ZG_OUT="$dir/out" python3 "$REPO/tests/formats.py" --jobs "$JOBS" --show "${gate#formatsall }" >"$dir/gate.log" 2>&1; rc=$?
       verdict=$(grep -m1 '^FORMATS' "$dir/gate.log" || true)
       clean='(0 harness errors)' ;;
+    "needlehit "*)
+      ZG_OUT="$dir/out" python3 "$REPO/tests/needle_hit.py" --show "${gate#needlehit }" >"$dir/gate.log" 2>&1; rc=$?
+      verdict=$(grep -m1 '^NEEDLE_HIT' "$dir/gate.log" || true)
+      clean=' 0 harness errors' ;;
     "parity "*)
       ZG_OUT="$dir/out" python3 "$REPO/tests/legacy_parity.py" --jobs "$JOBS" --titles --cases "${gate#parity }" >"$dir/gate.log" 2>&1; rc=$?
       verdict=$(grep -m1 '^PARITY titles' "$dir/gate.log" || true)

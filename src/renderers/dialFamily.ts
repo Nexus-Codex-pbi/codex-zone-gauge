@@ -24,6 +24,10 @@ interface DialSpec {
     /** Scale labels drawn over the needle (Pressure Dial: its needle sweeps
      *  through the label ring, round 4 ruling). */
     labelsOverNeedle?: boolean;
+    /** The needle ends inside the scale labels' ring, so no label is ever under
+     *  it (Pressure Dial: owner's Desktop report on b2de98d, "$1.2M" under the
+     *  needle at 400x300; drawing the label over the needle was not enough). */
+    needleInsideLabels?: boolean;
 }
 
 function labelsFor(ctx: GaugeRenderCtx, count: number): string[] {
@@ -247,8 +251,23 @@ function renderDial(ctx: GaugeRenderCtx, spec: DialSpec, redSpan: { f0: number; 
     // painted with the board gradient there is no single hex to glow, so the
     // face's own needle token stands in for it.
     const needleGlow = markGlow(ctx, needleClr ?? ft.needle, null);
+    // The needle's sweep is the disc of its length about the hub (its tail and
+    // shoulders sit inside it), so a needle shorter than the nearest point of
+    // every shown label's box, less a 4 design px gap, can point at any value
+    // without covering a label.
+    let needleLen = spec.needleLen;
+    if (spec.needleInsideLabels) {
+        let inner = Infinity;
+        for (const i of kept) {
+            const b = (labelEls[i].node() as SVGTextElement).getBBox();
+            const dx = Math.max(b.x - cx, 0, cx - (b.x + b.width));
+            const dy = Math.max(b.y - cy, 0, cy - (b.y + b.height));
+            inner = Math.min(inner, Math.hypot(dx, dy));
+        }
+        if (isFinite(inner)) needleLen = Math.max(12, Math.min(spec.needleLen, inner - 4));
+    }
     g.append("polygon")
-        .attr("points", needlePoints(cx, cy, spec.needleLen, 6))
+        .attr("points", needlePoints(cx, cy, needleLen, 6))
         .attr("transform", needleTransform(cx, cy, a0 - span * vFrac))
         .attr("fill", hc ? fg : (needleClr ?? needleFill(faceThemeKey)))
         .attr("stroke", hc ? bg : null).attr("stroke-width", hc ? 2 : null)
@@ -306,7 +325,7 @@ export function renderPressureDial(ctx: GaugeRenderCtx): void {
         // valueY nudged down so the readout clears that same bottom label pair.
         cfg: { rOut: 98, rMajIn: 84, rMinIn: 90, rNum: 60, majCount: 11, minorPer: 1, labels: [] },
         face: false, needleLen: 86, bandR: 101, valueY: 198, unitY: 218, valueSize: 30,
-        labelsOverNeedle: true,
+        labelsOverNeedle: true, needleInsideLabels: true,
     }, null, null);
 }
 
