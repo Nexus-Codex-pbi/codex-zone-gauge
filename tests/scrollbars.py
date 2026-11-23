@@ -12,7 +12,9 @@ and with every font-size property at 40 px:
       inside the root's border box (0.5 px tolerance). An SVG <text> is never clipped with an ellipsis by CSS, so
       a text box crossing the card edge is text cut by the tile without an ellipsis.
   S3  a shortened label says so: a <text> carrying data-full-text that differs from its displayed text ends in
-      an ellipsis ("..." or U+2026). Ellipsis inside a word is accepted (owner's rule).
+      an ellipsis ("..." or U+2026). Ellipsis inside a word is accepted (owner's rule). The display-units form of
+      the full text ("987.7B" for "987,654,321,098.7") is an approved shortening (round 4 ruling, as formats.py
+      F6b): same text around the number, the number times K/M/B/T within the rounding of its shown digits.
   S4  the render did not fail: no page error, no renderingFailed.
 
   python3 tests/scrollbars.py [--bundle head|main|dist] [--jobs 2] [--cases SUBSTR,...] [--out FILE]
@@ -83,8 +85,19 @@ const ZG_INK_BOX = t => {
     if (b.top < rb.top - tol) out.push(`top ${(rb.top - b.top).toFixed(1)}`);
     if (b.bottom > rb.bottom + tol) out.push(`bottom ${(b.bottom - rb.bottom).toFixed(1)}`);
     if (out.length) problems.push(`S2 text "${shown.slice(0, 24)}" (${label(t)}) crosses the card by ${out.join(', ')} px`);
+    // (round 4, coordinator ruling) the display-units form of the full text is an approved shortening, as
+    // formats.py F6b accepts it: "987.7B" for "987,654,321,098.7", "$1.23M" for "$1,234,567.00" -- same text
+    // before and after the number, and the number times K/M/B/T within the rounding of its shown digits.
+    const unitForm = (a, b) => {
+      const m = a.match(/^(\D*?)(-?[\d.,]*\d)([KMBT])(.*)$/), f = b.match(/^(\D*?)(-?[\d.,]*\d)(.*)$/);
+      if (!m || !f || m[1] !== f[1] || m[4] !== f[3]) return false;
+      const mult = { K: 1e3, M: 1e6, B: 1e9, T: 1e12 }[m[3]];
+      const shownN = parseFloat(m[2].replace(/,/g, '')) * mult, fullN = parseFloat(f[2].replace(/,/g, ''));
+      const dec = (m[2].split('.')[1] || '').length;
+      return isFinite(shownN) && isFinite(fullN) && Math.abs(shownN - fullN) <= 0.5 * Math.pow(10, -dec) * mult + 1e-9 * Math.abs(fullN);
+    };
     const full = t.getAttribute('data-full-text');
-    if (full !== null && full.trim() !== shown && !/(\.\.\.|…)$/.test(shown))
+    if (full !== null && full.trim() !== shown && !/(\.\.\.|…)$/.test(shown) && !unitForm(shown, full.trim()))
       problems.push(`S3 text "${shown.slice(0, 24)}" shortened from "${full.slice(0, 24)}" without an ellipsis`);
   }
   return { problems, info: { texts, scrollbarW: window.innerWidth - document.documentElement.clientWidth } };
@@ -179,6 +192,10 @@ PLANTS = {
     'shortened-no-ellipsis': ('pressureDial__211x154__title-on__light__long-name', 'standards',
                               "() => { const t = document.querySelector('.zone-gauge-title'); t.textContent = t.textContent.replace(/(\\.\\.\\.|\\u2026)$/, '');"
                               " if (t.textContent === t.getAttribute('data-full-text')) t.textContent = t.textContent.slice(0, 6); }", 'S3 '),
+    # round 4: a display-units text that does not equal its full text is still caught (wrong magnitude)
+    'unit-form-wrong-magnitude': ('pressureDial__211x154__title-on__light__huge', 'quirks',
+                                  "() => { const t = Array.from(document.querySelectorAll('.alt-instrument-group text'))"
+                                  ".find(e => e.getAttribute('data-full-text')); t.textContent = '987.7M'; }", 'S3 '),
     # fix round 2: a title whose glyph box starts 20 px below the tile must be caught by the title rule
     'title-forced-20px-below': ('title14__pressureDial__300x200__long', 'standards',
                                 "() => { const t = document.querySelector('.zone-gauge-title');"
