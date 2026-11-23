@@ -352,8 +352,9 @@ function drawnPx(sel: any): number {
 
 /** Fit the value readout to its box. When the full readout would draw under
  *  READOUT_MIN_PX it draws the display-units-Auto compact text instead
- *  ("$1.23M" for "$1,234,567.00"). When that still would not reach
- *  READOUT_MIN_PX and the text carries words after its number (a long quoted
+ *  ("$1.23M" for "$1,234,567.00"), but only where that reaches READOUT_MIN_PX;
+ *  otherwise the full text is kept. When the full text cannot reach
+ *  READOUT_MIN_PX and carries words after its number (a long quoted
  *  unit, which display units do not shorten), it is drawn at READOUT_MIN_PX and
  *  shortened with an ellipsis inside those words ("0.25 kilo..."). The number
  *  itself, with its K/M/B/T, is never cut: a readout whose number alone cannot
@@ -365,15 +366,20 @@ export function fitReadout(sel: any, width: number, height: number, compact: str
     const size0 = sel.style("font-size");
     fitText(sel, width, height);
     if (drawnPx(sel) >= READOUT_MIN_PX) return;
-    const text = compact && compact !== full ? compact : full;
-    if (text !== full) {
-        sel.text(text).style("font-size", size0);
+    if (compact && compact !== full) {
+        sel.text(compact).style("font-size", size0);
         fitText(sel, width, height);
         if (drawnPx(sel) >= READOUT_MIN_PX) {
             sel.attr("data-full-text", full);
             return;
         }
+        // The compact text is used only where it reaches READOUT_MIN_PX
+        // (coordinator ruling): otherwise the readout keeps the full text,
+        // fitted exactly as before the compact step was tried.
+        sel.text(full).style("font-size", size0);
+        fitText(sel, width, height);
     }
+    const text = full;
     // The number and its display unit: everything up to the last digit, plus a K/M/B/T right after it.
     const lastDigit = text.search(/\d[^\d]*$/);
     const numberEnd = lastDigit < 0 ? 0 : lastDigit + 1 + (/^[KMBT]/.test(text.slice(lastDigit + 1)) ? 1 : 0);
@@ -389,7 +395,6 @@ export function fitReadout(sel: any, width: number, height: number, compact: str
     const heightBound = node.getComputedTextLength() <= width;  // the box's height, not its width, held it under 8 px
     if (heightBound || lastDigit < 0 || numberEnd >= text.length || !fits(numberEnd)) {
         sel.text(text).style("font-size", fittedSize);  // the number cannot be shown whole at 8 px: as fitted
-        if (text !== full) sel.attr("data-full-text", full);
         return;
     }
     let low = numberEnd, high = text.length - 1;
