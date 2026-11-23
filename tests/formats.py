@@ -34,6 +34,8 @@ and are listed as such. Head is also checked on its own (rules apply to every ca
   F6b the readout is drawn at >= 8 px, or shortened with an ellipsis and its full text in the tooltip and aria-label
   F6c no percent tick label reads Infinity% / NaN% (a plain tick that overflows reads "Infinity" on main too: open)
   F6d (round 6, ruling 1's example) $1,234,567.00 under $#,##0.00 on the 160x100 card draws the compact "$1.23M"
+  F6e (round 5 fix 4) a zero scale label carries no display unit ("$0", not "$0K"/"$0T")
+  F6f (round 5 fix 4) the Pressure Dial draws every shown scale label after the needle (over it)
   An F6b hit whose readout is the compact text drawn at least 1 px larger than main's readout is ruling 1's rule.
   A head-rule hit in a case whose render is byte-identical to main is certified behaviour: it is listed as legacy
   (with counts) and does not fail this gate; a hit in a case that differs from main fails. An F6b hit whose readout
@@ -215,7 +217,11 @@ EXTRACT_JS = r"""() => {
     const isValue = value !== null && (rec.text === value || rec.full === value || (rec.text.endsWith('...') && value.startsWith(rec.text.slice(0, -3))));
     if (isValue && (readout === null || rec.px > readout.px)) readout = rec;
   }
-  return { value, readout, texts, aria: svg ? svg.getAttribute('aria-label') : null, tips };
+  // (round 6) F6f: every shown scale label comes after the needle polygon in the draw order
+  const needle = g && g.querySelector('polygon');
+  const labels = g ? Array.from(g.querySelectorAll('text[dominant-baseline="central"]')).filter(t => t.getClientRects().length && getComputedStyle(t).display !== 'none') : [];
+  const labelsAfterNeedle = needle && labels.length ? labels.every(t => needle.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
+  return { value, readout, texts, aria: svg ? svg.getAttribute('aria-label') : null, tips, labelsAfterNeedle };
 }"""
 
 
@@ -243,6 +249,11 @@ def head_rules(case, x):
     if case['dk'] == 'caption-kg' and style != 'progressRing' and 'kg' in value:
         if any(t.strip() == 'kg' for t in texts):
             problems.append(f'F6a caption "kg" repeats the unit the readout prints ("{value}")')
+    zero_unit = [t for t in texts if re.fullmatch(r'[^\d]*0(?:[.,]0+)?[KMBT]', t)]
+    if zero_unit:
+        problems.append(f'F6e zero scale label carries a display unit: {zero_unit[:2]}')
+    if style == 'pressureDial' and x.get('labelsAfterNeedle') is False:
+        problems.append('F6f a Pressure Dial scale label is drawn under the needle')
     if case['dk'] == 'million' and case['fk'] == 'currency' and tuple(case['size']) == (160, 100):
         r0 = x['readout'] or {}
         if r0.get('text') != '$1.23M':

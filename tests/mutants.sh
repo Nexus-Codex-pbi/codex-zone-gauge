@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mutants for the real-scrollbar fix round 1 (M1), the title-height fix round 2 (MT*) and fix round 3 (MF*). Each mutant reverts ONE fix line in a throw-away git-archive copy
+# Mutants for the real-scrollbar fix round 1 (M1), the title-height fix round 2 (MT*), fix round 3 (MF*) and round 6 (MX1, MR*, MP*). Each mutant reverts ONE fix line in a throw-away git-archive copy
 # of HEAD (the working tree is never touched), rebuilds the harness bundle from that copy and runs the gate
 # that must catch it. A mutant SURVIVES when the gate passes; a HARNESS ERROR is a mutant whose edit anchor is
 # missing, whose edit changed nothing, whose bundle failed to build, or whose gate died without a verdict.
@@ -12,15 +12,16 @@ WORK="$OUT/mutants"
 rm -rf "$WORK"; mkdir -p "$WORK"
 
 # name | file | python regex to find (must match exactly once) | replacement | gate args (scrollbars.py)
+JOBS="${ZG_JOBS:-2}"  # headless Chromium per gate (ZG_JOBS=1 when another agent shares the machine)
 ONLY="${ZG_MUTANTS:-}"  # optional: comma-separated name prefixes to run (e.g. ZG_MUTANTS=MF)
 MUTANTS=(
   "M1-svg-display-block|style/visual.less|\\n    display: block;\\n|\\n|--cases standards/default/pressureDial__335x211__title-off,standards/default/state-empty__211x154__light"
   # fix round 2 (title fitted against the card height); "lit:" = literal anchor, src/visual.ts
-  "MT1-height-check|src/visual.ts|lit:return box.y + box.height <= height + 0.5;|return true;|--titles --cases standards/default/title72__pressureDial__90x60__short"
+  # MT1-height-check retired in round 6: its anchor (the box-height check) was rewritten by fix round 3's ink rule
   "MT2-gauge-min-room|src/visual.ts|lit:Math.floor(height - TITLE_GAUGE_MIN - 4 - titleSpacing)|Math.floor(height - 4 - titleSpacing)|--titles --cases standards/default/title72__pressureDial__90x60__short"
   "MT3-min-size-floor|src/visual.ts|lit:size >= TITLE_MIN_SIZE;|size >= 1;|--titles --cases quirks/default/title72__pressureDial__120x80__short__spacing40"
-  "MT4-loop-full-text|src/visual.ts|lit:.style(\"font-size\", size + \"px\").text(titleCfg.titleText.value);|.style(\"font-size\", size + \"px\");|--titles --cases standards/default/title72__pressureDial__120x80__long"
-  "MT5-loop-width-fit|src/visual.ts|lit:                        fitLabel(this.titleEl, Math.max(1, width - 16));\\n                        if (titleFits())|                        if (titleFits())|--titles --cases standards/default/title72__pressureDial__120x80__long"
+  "MT4-loop-full-text|src/visual.ts|lit:.style(\"font-size\", size + \"px\").text(titleCfg.titleText.value);|.style(\"font-size\", size + \"px\");|--titles --cases standards/default/title72__pressureDial__90x60__long"
+  "MT5-loop-width-fit|src/visual.ts|lit:                        fitLabel(this.titleEl, Math.max(1, width - 16));\\n                        if (titleFits())|                        if (titleFits())|--titles --cases standards/default/title72__pressureDial__90x60__long"
   "MT6-drawn-size|src/visual.ts|lit:titleDrawnSize = size; ||--titles --cases standards/default/title72__pressureDial__90x60__short"
   "MT7-found-not-dropped|src/visual.ts|lit:titleDropped = false; break;|break;|--titles --cases standards/default/title72__pressureDial__90x60__short"
   "MT8-dropped-until-found|src/visual.ts|lit:                    titleDropped = true;\\n||--titles --cases quirks/default/title72__pressureDial__120x80__short__spacing40"
@@ -32,8 +33,16 @@ MUTANTS=(
   "MF2b-sections-from-shared-splitter|src/visual.ts|lit:return numericSections(format).map(section => {\n        const literal|return format.split(\";\").map(section => {\n        const literal|formats F2 quoted-semicolon__three__dp2"
   "MF2c-quoted-runs-are-literal|src/visual.ts|lit:for (let k = i; k <= Math.min(end, section.length - 1); k++) mask[k] = true;||formats F2 units-digits__three__dp2"
   "MF6a-caption-shown-once|src/visual.ts|lit:return numericSections(format).some(section => literalSpans(section).text.trim() === wanted);|return false;|formats F6a quoted-unit__caption-kg__dpmodel__pressureDial"
-  "MF6c-percent-tick-no-overflow|src/visual.ts|lit:if (modelIsPercent && !isFinite(shown) && isFinite(v)) return formatModelNumber(v, \"0%\", this.host.locale);||formats F6c fmt-percent__huge__dpmodel__pressureDial__617x335"
+  # MF6c-percent-tick-no-overflow retired in round 6: its anchor went with the ticks-in-model-format change
   "MF3a-fit-on-ink|src/visual.ts|lit:return this.titleInkBottom(titleNode) <= height + 0.5;|return false;|parity title53__pressureDial__126x60__W,title72__speedometer__120x80__long"
+  # round 6: one mutant per fix of rounds 3f05c2a (exponent threshold), ff49677 + a212174 (compact readout rule)
+  # and 6fd011a (labels over the needle, $0 tick). Gate "formatsall FILTER" runs tests/formats.py --show FILTER
+  # and is killed by any unapproved difference, head-rule failure or finding in those cases.
+  "MX1-exponent-threshold|src/visual.ts|lit:Math.abs(n) >= 1e15 && (!format|Math.abs(n) >= 1e308 && (!format|formatsall fmt-empty__huge"
+  "MR1-compact-only-at-8px-else-full|src/renderers/helpers.ts|lit:        sel.text(full).style(\"font-size\", size0);\n        fitText(sel, width, height);\n    }\n    const text = full;|        sel.attr(\"data-full-text\", full);\n        return;\n    }\n    const text = full;|formatsall fmt-currency__huge"
+  "MR2-compact-1px-larger|src/renderers/helpers.ts|lit:compactPx - fullPx >= COMPACT_GAIN_PX|false|formats F6d fmt-currency__million"
+  "MP1-labels-over-needle|src/renderers/dialFamily.ts|lit:        labelsOverNeedle: true,\n||formats F6f fmt-plain__three__dpmodel__pressureDial__617x335"
+  "MP2-zero-tick-no-unit|src/visual.ts|lit:return tickUnit.divisor > 1 && v !== 0|return tickUnit.divisor > 1|formats F6e fmt-currency__huge"
   "MF3b-ink-descent-not-font-descent|src/visual.ts|lit:metrics.actualBoundingBoxDescent;|metrics.fontBoundingBoxDescent;|parity title53__pressureDial__126x60__W,title72__speedometer__120x80__long"
 )
 
@@ -68,16 +77,20 @@ EOF
   case "$gate" in
     "formats "*)
       read -r _ rule filter <<<"$gate"
-      ZG_OUT="$dir/out" python3 "$REPO/tests/formats.py" --rule "$rule" --show "$filter" >"$dir/gate.log" 2>&1; rc=$?
+      ZG_OUT="$dir/out" python3 "$REPO/tests/formats.py" --jobs "$JOBS" --rule "$rule" --show "$filter" >"$dir/gate.log" 2>&1; rc=$?
+      verdict=$(grep -m1 '^FORMATS' "$dir/gate.log" || true)
+      clean='(0 harness errors)' ;;
+    "formatsall "*)
+      ZG_OUT="$dir/out" python3 "$REPO/tests/formats.py" --jobs "$JOBS" --show "${gate#formatsall }" >"$dir/gate.log" 2>&1; rc=$?
       verdict=$(grep -m1 '^FORMATS' "$dir/gate.log" || true)
       clean='(0 harness errors)' ;;
     "parity "*)
-      ZG_OUT="$dir/out" python3 "$REPO/tests/legacy_parity.py" --titles --cases "${gate#parity }" >"$dir/gate.log" 2>&1; rc=$?
+      ZG_OUT="$dir/out" python3 "$REPO/tests/legacy_parity.py" --jobs "$JOBS" --titles --cases "${gate#parity }" >"$dir/gate.log" 2>&1; rc=$?
       verdict=$(grep -m1 '^PARITY titles' "$dir/gate.log" || true)
       clean=' 0 findings' ;;
     *)
       # shellcheck disable=SC2086
-      ZG_OUT="$dir/out" python3 "$REPO/tests/scrollbars.py" --bundle head $gate >"$dir/gate.log" 2>&1; rc=$?
+      ZG_OUT="$dir/out" python3 "$REPO/tests/scrollbars.py" --jobs "$JOBS" --bundle head $gate >"$dir/gate.log" 2>&1; rc=$?
       verdict=$(grep -m1 '^SCROLLBARS' "$dir/gate.log" || true)
       clean=', 0 harness errors' ;;
   esac
