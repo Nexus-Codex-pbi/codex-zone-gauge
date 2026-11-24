@@ -37,3 +37,9 @@ All runners use at most 2 headless Chromium (`--jobs` is capped at 2). Remove `t
 * The shorter Pressure Dial needle (e725e15: it ends inside the scale labels' ring) is accepted; it goes to the owner's Desktop pass and he may veto it.
 * (Recorded for the suite) Now vs Then: review rule (c) retired for the Dumbbell; review sequence step 1 re-expected to a one-line title (owner rule).
 * formats.py triage: F6b hits where main also drew the 1e307 readout under 8 px (or printed no number, "∞%") are re-expected when head draws the full Value no smaller than main (the number is never cut; every number through the shared formatter); the 8 plain/sections 1e307 renders are registered by name (`REGISTERED`); mutant MR3 guards the readout's number being its FIRST number (a quoted "kPa; ±0.5" after it is words, shortened at 8 px).
+
+## Desktop 24c narrow Pressure Dial
+
+Run `python3 tests/compact_readout.py --baseline <e350fad-bundle>/visual.js` after
+building the head bundle. See [the 24c fix note](../docs/desktop-24c-compact-readout.md) for the
+baseline reproduction, fixture and native Desktop retest.

@@ -35,6 +35,7 @@ import { applyBorder } from "./shared/borderSettings";
 import { resolveCodexTheme, neonColorFor, flareHexFor, forcedInk } from "./shared/codexThemeSettings";
 import { GaugeRenderCtx, GaugeZone, fitLabel, fitText, SEGOE } from "./renderers/helpers";
 import { renderPressureDial, renderSpeedometer, renderTachometer } from "./renderers/dialFamily";
+import { renderCompactReadout } from "./renderers/compactReadout";
 import { renderProgressRing } from "./renderers/ring";
 import { renderSegmentedMeter } from "./renderers/meter";
 import { renderThermometer } from "./renderers/thermometer";
@@ -658,7 +659,14 @@ export class Visual implements IVisual {
                 glowMix: this.isHighContrast ? 0 : codex.neon ? codex.glow : (theme === "dark" ? 55 : 0),
                 muted: false,
             });
-            if (width < 80 || height < 60) {
+            // Desktop's outer tile includes host chrome. A 110 px tile can
+            // give the visual only 76 px, below the dial's 80 px geometry floor.
+            const belowDialFloor = width < 80 || height < 60;
+            const configuredStyle = String(this.formattingSettings.gaugeStyleCard.style.value.value || "pressureDial");
+            const compactReadout = belowDialFloor && width >= 60 && height >= 60
+                && configuredStyle === "pressureDial" && !!this.formattingSettings.valueDisplayCard.showValue.value;
+            const parsed = !belowDialFloor || compactReadout ? this.parseData(dataView) : null;
+            if (belowDialFloor && !(compactReadout && parsed)) {
                 // Below the gauge's floor the card is never blank (owner's
                 // Desktop report on f661325: a 110-wide card in Desktop drew
                 // nothing at all, no gauge, readout or corner brackets): it
@@ -673,9 +681,6 @@ export class Visual implements IVisual {
                 this.eventService.renderingFinished(options);
                 return;
             }
-
-            // ── Parse data ──────────────────────────────────────────────
-            const parsed = this.parseData(dataView);
 
             if (parsed === null) {
                 this.currentTooltipItems = [];
@@ -729,7 +734,10 @@ export class Visual implements IVisual {
             // no part in this and renders exactly as before.
             let titleDrawnSize = titleFontSize;
             let titleDropped = false;
-            if (showTitle) {
+            if (compactReadout) {
+                titleDropped = showTitle;
+                this.titleEl.style("display", "none");
+            } else if (showTitle) {
                 const tAlign = String((titleCfg as any).titleAlign?.value || "left");
                 const ta = textAlignFor(tAlign);
                 const x = ta === "center" ? width / 2 : ta === "right" ? width - 8 : 8;
@@ -886,7 +894,7 @@ export class Visual implements IVisual {
             // gallery instruments are the visual. Persisted legacy style
             // values (remix / unknown) map to the Pressure Dial default.
             // Value Arc card is pane-hidden on the two non-arc styles.
-            let styleKey = String(this.formattingSettings.gaugeStyleCard.style.value.value || "pressureDial");
+            let styleKey = configuredStyle;
             if (["pressureDial", "speedometer", "tachometer", "progressRing", "segmentedMeter", "thermometer"].indexOf(styleKey) < 0) {
                 styleKey = "pressureDial";
             }
@@ -1105,7 +1113,10 @@ export class Visual implements IVisual {
                     // ONE resolved theme for all five instruments (#819).
                     codex,
                 };
-                switch (styleKey) {
+                if (compactReadout) {
+                    renderCompactReadout(ctx);
+                    this.cornerSignature.elements.forEach(element => { element.style.display = "none"; });
+                } else switch (styleKey) {
                     case "pressureDial": renderPressureDial(ctx); break;
                     case "speedometer": renderSpeedometer(ctx); break;
                     case "tachometer": renderTachometer(ctx); break;
