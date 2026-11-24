@@ -1,0 +1,5 @@
+# Zone Gauge only: preserve scaling for the escaped percent mask
+
+Harm chose the published result for the exact saved mask 0.0\%: a stored 0.25 must display 25.0%, not 0.3%. Normalize simple zero-placeholder masks with a trailing escaped percent at the Zone Gauge's model-format entry point before readout precision and scale labels are chosen. Target/comparison tooltips get the same Zone-only treatment. Canonical shared S3 remains byte-identical. Ordinary %, quoted percent literals, escaped non-percent literals, and compound masks are not remapped.
+
+Actual renderer regression covers signed/zero values, two authored decimal places, matching scale/tooltip/ARIA and unaffected ordinary, quoted and escaped non-percent formats. The old cross-version format audit checks whole render equality rather than just scaling; do not waive other residual layout or overflow deltas on the strength of this approval. Review those independently. Compact pressure readout and normal needle Desktop behavior remain in scope for verification on the exact package. Rollback is to leave the precursor and original branches/packages untouched.

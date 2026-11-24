@@ -84,6 +84,16 @@ const DECIMAL_PLACES_DEFAULT = 1;
 const TITLE_MIN_SIZE = 8;
 const TITLE_GAUGE_MIN = 32;
 
+/**
+ * Zone Gauge compatibility (Harm, Desktop 24c): the published gauge scaled
+ * simple escaped-percent model masks, including 0.0\%. Preserve that only
+ * for a bare zero-placeholder mask with a trailing escaped percent, before
+ * choosing precision. The shared formatter and quoted literals stay literal.
+ */
+function zoneModelFormat(format: string | null): string | null {
+    return format && /^0+(?:\.0+)?\\%$/.test(format) ? format.slice(0, -2) + "%" : format;
+}
+
 /** A model format string with its fraction section forced to `digits` places,
  *  leaving everything that carries the UNIT — currency symbol, grouping, the
  *  percent sign, every other section of a multi-section format — exactly where
@@ -829,7 +839,7 @@ export class Visual implements IVisual {
             // — but the scale under it still counted 0 … 1, so the tile showed
             // "78.0%" against an axis whose top was "1" (NEXUS cycle-15 §6, the
             // fraction/points confusion). Ticks now speak the readout's unit.
-            const modelFmt = parsed.valueFormatString;
+            const modelFmt = zoneModelFormat(parsed.valueFormatString);
             const modelIsPercent = !!modelFmt && modelFmt.indexOf("%") >= 0;
 
             // Tick-label precision follows the SPAN. One decimal (the previous
@@ -950,8 +960,10 @@ export class Visual implements IVisual {
                         ? formatModelNumberInUnitsCompact(n, unitFmt || fixedFormat(vdec), unit.divisor, unit.suffix, this.host.locale)
                         : fmtV(n);
                 };
-                const fmtOther = (n: number, format: string | null) =>
-                    formatModelNumber(n, needsExponent(n, format) ? exponentFormat(vdec) : format || fixedFormat(vdec), this.host.locale);
+                const fmtOther = (n: number, sourceFormat: string | null) => {
+                    const format = zoneModelFormat(sourceFormat);
+                    return formatModelNumber(n, needsExponent(n, format) ? exponentFormat(vdec) : format || fixedFormat(vdec), this.host.locale);
+                };
 
                 const hcC = this.isHighContrast;
                 const dangerClr  = hcC ? this.hcForeground : zonesCfg.zone1Color.value.value;
